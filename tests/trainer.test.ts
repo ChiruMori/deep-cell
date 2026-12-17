@@ -1,0 +1,85 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createDefinition, LIMITS, PATHOGEN } from '../src/game/definitions'
+import { Trainer, type TrainingWorker } from '../src/game/trainer'
+import { createWorld } from '../src/game/world'
+import type { Network, Sample, World } from '../src/game/types'
+
+function makeWorker() {
+  const worker: TrainingWorker = {
+    onmessage: null,
+    onerror: null,
+    postMessage: vi.fn(),
+    terminate: vi.fn(),
+  }
+  return worker
+}
+
+function fillBatch(world: World): Sample[] {
+  const sample = { typeId: 'cell', inputs: [0], actions: [1], reward: 1 }
+  world.samples = Array.from({ length: LIMITS.batch }, () => sample)
+  return world.samples
+}
+
+describe('后台训练协调', () => {
+  it('达到批次后将样本交给 worker，训练期间忽略重复触发并在成功时整体切换代际', () => {
+    const definition = createDefinition('cell')
+    const world = createWorld([definition], 'easy')
+    const oldModels = world.models
+    const samples = fillBatch(world)
+    const worker = makeWorker()
+    const notify = vi.fn()
+    const trainer = new Trainer(() => worker, notify)
+
+    trainer.maybeTrain(world)
+    trainer.maybeTrain(world)
+
+    expect(world.training).toBe(true)
+    expect(world.samples).toEqual([])
+    expect(worker.postMessage).toHaveBeenCalledTimes(1)
+    expect(worker.postMessage).toHaveBeenCalledWith({ models: oldModels, samples })
+
+    const models = Object.fromEntries(Object.entries(oldModels).map(([id, model]) => [id, {
+      ...model, generation: model.generation + 1,
+    }])) as Record<string, Network>
+    worker.onmessage?.({ data: { models } } as MessageEvent)
+
+    expect(world.training).toBe(false)
+    expect(world.models).toBe(models)
+    expect(world.models[PATHOGEN.id].generation).toBe(1)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('worker 失败时恢复整批样本并保留旧模型', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    const originalModels = world.models
+    const samples = fillBatch(world)
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+
+    trainer.maybeTrain(world)
+    worker.onerror?.({} as ErrorEvent)
+
+    expect(world.training).toBe(false)
+    expect(world.samples).toBe(samples)
+    expect(world.models).toBe(originalModels)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('销毁时回滚样本并忽略迟到的训练结果', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    const originalModels = world.models
+    const samples = fillBatch(world)
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+
+    trainer.maybeTrain(world)
+    trainer.dispose()
+    worker.onmessage?.({ data: { models: {} } } as MessageEvent)
+
+    expect(world.training).toBe(false)
+    expect(world.samples).toBe(samples)
+    expect(world.models).toBe(originalModels)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+})

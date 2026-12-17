@@ -1,0 +1,62 @@
+import { useEffect, useRef } from 'react'
+import { LIMITS, PATHOGEN } from '../game/definitions'
+import type { Cell, World } from '../game/types'
+import { drawCell } from './cell-art'
+
+interface Props { world: World | null; selected: number | null; onSelect: (cell: Cell) => void }
+
+export function WorldCanvas({ world, selected, onSelect }: Props) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    const element = canvas.current
+    const context = element?.getContext('2d')
+    if (!element || !context) return
+    const ratio = window.devicePixelRatio || 1
+    const { width, height } = element.getBoundingClientRect()
+    element.width = width * ratio
+    element.height = height * ratio
+    context.setTransform(element.width / LIMITS.width, 0, 0, element.height / LIMITS.height, 0, 0)
+    context.fillStyle = '#101a23'
+    context.fillRect(0, 0, LIMITS.width, LIMITS.height)
+    context.strokeStyle = 'rgba(164,204,185,.045)'
+    context.lineWidth = 1
+    for (let x = 0; x < LIMITS.width; x += 36) { context.beginPath(); context.moveTo(x, 0); context.lineTo(x, LIMITS.height); context.stroke() }
+    for (let y = 0; y < LIMITS.height; y += 36) { context.beginPath(); context.moveTo(0, y); context.lineTo(LIMITS.width, y); context.stroke() }
+    if (world) {
+      const zone = context.createRadialGradient(world.safeZone.x, world.safeZone.y, 10, world.safeZone.x, world.safeZone.y, world.safeZone.radius)
+      zone.addColorStop(0, 'rgba(118,198,152,.11)')
+      zone.addColorStop(1, 'rgba(118,198,152,0)')
+      context.fillStyle = zone
+      context.beginPath()
+      context.arc(world.safeZone.x, world.safeZone.y, world.safeZone.radius, 0, Math.PI * 2)
+      context.fill()
+      context.strokeStyle = 'rgba(160,218,169,.23)'
+      context.setLineDash([5, 9])
+      context.beginPath()
+      context.arc(world.safeZone.x, world.safeZone.y, world.safeZone.radius, 0, Math.PI * 2)
+      context.stroke()
+      context.setLineDash([])
+      for (const cell of world.cells) {
+        const definition = cell.typeId === PATHOGEN.id ? PATHOGEN : world.definitions.find(d => d.id === cell.typeId)
+        if (!definition) continue
+        const angle = Math.atan2(cell.vy, cell.vx)
+        drawCell(context, cell.x, cell.y, definition.radius, cell.infected ? '#ef788e' : definition.color, definition.style, angle, cell.id === selected)
+      }
+    }
+  }, [world, selected])
+
+  function selectAt(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!world) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width * LIMITS.width
+    const y = (event.clientY - rect.top) / rect.height * LIMITS.height
+    const cell = [...world.cells].reverse().find(candidate => {
+      const definition = candidate.typeId === PATHOGEN.id ? PATHOGEN : world.definitions.find(d => d.id === candidate.typeId)
+      return definition && Math.hypot(candidate.x - x, candidate.y - y) < definition.radius * 1.8
+    })
+    if (cell) onSelect(cell)
+  }
+
+  return <canvas ref={canvas} className="world-canvas" onPointerDown={selectAt} role="img" aria-label="细胞实验画布，点击细胞查看详情" />
+}

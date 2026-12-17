@@ -25,9 +25,15 @@ dist-ssr
 
 # python
 __pycache__
+.venv/
 
 # 训练日志
 training_logs
 # 训练模型
 models
 saved_models
+
+# 测试输出
+coverage/
+test-results/
+playwright-report/
