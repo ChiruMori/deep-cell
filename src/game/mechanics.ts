@@ -3,7 +3,7 @@ import type { Cell, CellDefinition, World } from './types'
 
 export const distance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y)
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
-export const definitionOf = (world: World, id: string) => id === PATHOGEN.id ? PATHOGEN : world.definitions.find(d => d.id === id)!
+export const definitionOf = (world: World, id: string) => id === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === id)!
 
 export function addEvent(world: World, text: string): void {
   world.events.unshift({ time: world.time, text })
@@ -16,7 +16,7 @@ export function reward(world: World, cell: Cell, amount: number): void {
 }
 
 export function collect(world: World, cell: Cell): void {
-  if (cell.pending && !world.training && world.samples.length < LIMITS.batch) world.samples.push(cell.pending)
+  if (cell.pending && !world.training && world.samples.length < world.trainingBatchSize) world.samples.push(cell.pending)
   cell.pending = null
 }
 
@@ -62,7 +62,8 @@ export function contact(world: World): void {
     if (host.typeId === PATHOGEN.id || host.infected || host.life <= 0) continue
     const d = definitionOf(world, host.typeId)
     for (const pathogen of pathogens) {
-      if (pathogen.life <= 0 || distance(host, pathogen) > d.radius + PATHOGEN.radius) continue
+      const pathogenDefinition = world.pathogenDefinition
+      if (pathogen.life <= 0 || distance(host, pathogen) > d.radius + pathogenDefinition.radius) continue
       if (d.immunity === 'killer') {
         kill(world, pathogen, 'killed')
         reward(world, host, 2)
@@ -83,8 +84,8 @@ export function contact(world: World): void {
         break
       } else {
         const angle = Math.atan2(pathogen.y - host.y, pathogen.x - host.x)
-        pathogen.x = clamp(host.x + Math.cos(angle) * (d.radius + PATHOGEN.radius + 1), 8, LIMITS.width - 8)
-        pathogen.y = clamp(host.y + Math.sin(angle) * (d.radius + PATHOGEN.radius + 1), 8, LIMITS.height - 8)
+        pathogen.x = clamp(host.x + Math.cos(angle) * (d.radius + pathogenDefinition.radius + 1), 8, LIMITS.width - 8)
+        pathogen.y = clamp(host.y + Math.sin(angle) * (d.radius + pathogenDefinition.radius + 1), 8, LIMITS.height - 8)
         pathogen.vx *= -1
         pathogen.vy *= -1
       }

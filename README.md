@@ -4,17 +4,17 @@
 
 ## 当前功能
 
-- 配置细胞外观、生命、养料、感知、移动、免疫与能力，并设置网络隐层。
-- 在浏览器画布运行模拟，查看细胞状态、网络连接权重、代际和训练损失。
-- 选择简单、普通或困难病菌规则，暂停、继续、重置和调整模拟速度。
-- 在 Web Worker 中训练网络，训练期间模拟继续使用上一代模型。
-- 导出或导入包含细胞配置、模型和训练历史的 ZIP 存档。
+- 配置细胞与病原体的外观、感知、速度和行为规则，并设置神经网络隐层。
+- 在浏览器画布实时观察模拟与训练，查看细胞状态、网络权重、代际和训练损失。
+- 选择简单、普通或困难病菌规则，暂停、继续、重置和调整模拟速度与训练频率。
+- 使用 Web Worker 训练网络，训练期间模拟继续使用上一代模型。
+- 导出或导入包含细胞配置、病原体设置、模型和训练历史的 ZIP 存档。
 
-游戏目前以内存中的浏览器模拟为主流程，无需启动 Python 服务。`core/` 中的 FastAPI 与训练代码是历史后端，尚未接入本游戏实验室。
+游戏完全在浏览器中模拟和训练，不包含或依赖后端服务、数据库或外部 API。
 
 ## 环境与运行
 
-需要 Node.js 和 pnpm。Python 部分的虚拟环境使用 uv 管理，项目 Python 依赖仍按仓库现有清单安装。
+需要 Node.js 和 pnpm。
 
 ```powershell
 pnpm install
@@ -23,16 +23,7 @@ pnpm dev
 
 终端会显示本地访问地址。生产构建使用 `pnpm build`，本地预览使用 `pnpm preview`。
 
-需要运行历史 Python 服务时，按现有 `requirements.txt` 安装依赖：
-
-```powershell
-uv venv
-.\.venv\Scripts\Activate.ps1
-uv pip install -r requirements.txt
-python -m uvicorn core.main:app --reload
-```
-
-`pyproject.toml` 当前用于项目元数据，Python 依赖清单仍是 `requirements.txt`。游戏实验室当前不依赖历史服务。
+只有执行 Speckit 的 Python 文档辅助脚本时才需要 Python 与 uv。运行 `uv sync` 安装 `pyproject.toml` 声明的工具依赖。游戏安装、测试与运行无需 Python 环境。
 
 ## 检查与测试
 
@@ -41,9 +32,10 @@ pnpm test
 pnpm test:coverage
 pnpm lint
 pnpm build
+pnpm test:e2e
 ```
 
-测试为本地隔离单测，不连接外部服务。覆盖率用于审查参考，不设硬性门槛。Lint 当前仍包含未迁移的历史源码，若检查失败需区分本轮代码与历史问题。
+测试为本地隔离单测，不连接外部服务。覆盖率用于审查参考，不设硬性门槛。首次运行浏览器验收前，可通过 `pnpm exec playwright install chromium` 安装 Chromium。
 
 ## 参与开发
 

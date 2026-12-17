@@ -4,7 +4,7 @@ import type { Cell, World } from '../game/types'
 
 export function Inspector({ world, cell }: { world: World | null; cell: Cell | null }) {
   if (!world || !cell) return <section className="right-panel panel-scroll"><header className="panel-title"><div><span className="eyebrow">细胞观察站</span><h2>个体检查器</h2></div></header><div className="empty-inspector"><div className="empty-orbit">◎</div><strong>选择一个细胞</strong><span>在画布上点击任意个体<br />检查状态、输入与神经网络</span><div className="inspect-hint"><span>Ⅰ</span><p>生命周期与养料<br /><span>实时观察个体状态</span></p></div><div className="inspect-hint"><span>Ⅱ</span><p>策略网络与权重<br /><span>查看全连接决策结构</span></p></div><div className="inspect-hint"><span>Ⅲ</span><p>训练世代与损失<br /><span>追踪策略学习轨迹</span></p></div></div></section>
-  const definition = cell.typeId === PATHOGEN.id ? PATHOGEN : world.definitions.find(item => item.id === cell.typeId)!
+  const definition = cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(item => item.id === cell.typeId)!
   const model = world.models[cell.typeId]
   const inputs = inputNames(definition)
   const outputs = outputNames(definition)

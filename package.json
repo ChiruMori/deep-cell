@@ -14,13 +14,10 @@
         "test:e2e": "playwright test"
     },
     "dependencies": {
-        "@pixi/react": "8.0.0",
         "fflate": "^0.8.4",
         "lucide-react": "^1.94.0",
-        "pixi.js": "8.2.6",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
-        "react-use-websocket": "4.13.0",
         "zod": "3.24.2"
     },
     "devDependencies": {

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createDefinition, definitionErrors, networkShape, outputNames, PATHOGEN, LIMITS } from '../src/game/definitions'
+import { createDefinition, definitionErrors, networkShape, nextCellStyle, outputNames, PATHOGEN, LIMITS } from '../src/game/definitions'
 import { createNetwork, forward, trainNetworks } from '../src/game/network'
 import { createWorld, stepWorld, spawnCell } from '../src/game/world'
 import { exportExperiment, importExperiment } from '../src/game/archive'
+import { CELL_STYLES } from '../src/game/types'
+import { cellSvg } from '../src/lab/cell-art'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 
 const random = () => 0.5
 
@@ -25,6 +28,15 @@ describe('细胞设计与网络', () => {
     a.differentiationTargets = ['missing']
     expect(definitionErrors([a, b]).length).toBeGreaterThan(0)
     expect(definitionErrors([]).length).toBeGreaterThan(0)
+  })
+
+  it('六种细胞贴图可唯一分配，重复贴图配置无效', () => {
+    const definitions = CELL_STYLES.map((style, index) => ({ ...createDefinition(`cell-${index}`), name: `细胞${index}`, style }))
+    expect(new Set(definitions.map(item => item.style)).size).toBe(6)
+    expect(definitionErrors(definitions)).toEqual([])
+    expect(nextCellStyle(definitions.slice(0, 5))).toBe(CELL_STYLES[5])
+    expect(definitionErrors([{ ...definitions[0] }, { ...definitions[1], style: definitions[0].style }])).toContain('每类细胞必须使用不同贴图')
+    expect(new Set(CELL_STYLES.map(style => cellSvg(style, '#ffffff'))).size).toBe(6)
   })
 
   it('全连接推理输出有限概率，奖励驱动反向传播改变真实权重', () => {
@@ -88,6 +100,33 @@ describe('生命周期和病菌规则', () => {
     }
   })
 
+  it('病原体自定义半径参与接触判定，固定能力和免疫规则不受编辑设置影响', () => {
+    const definition = createDefinition('test')
+    const pathogenDefinition = { ...PATHOGEN, radius: 14, speedMin: 28, speedMax: 28, color: '#112233', style: 'crystal' as const }
+    const world = createWorld([definition], 'easy', undefined, random, pathogenDefinition)
+    const host = spawnCell(world, definition, 300, 300)
+    const pathogen = spawnCell(world, world.pathogenDefinition, 321, 300)
+    world.cells = [host, pathogen]
+    stepWorld(world, random)
+    expect(host.infected).toBe(true)
+    expect(world.pathogenDefinition.canSplit).toBe(false)
+    expect(world.pathogenDefinition.canDifferentiate).toBe(false)
+    expect(world.pathogenDefinition.immunity).toBe('resistant')
+  })
+
+  it('病原体自定义速度用于实际移动', () => {
+    const definition = createDefinition('test')
+    const pathogenDefinition = { ...PATHOGEN, speedMin: 28, speedMax: 28 }
+    const world = createWorld([definition], 'easy', undefined, random, pathogenDefinition)
+    const pathogen = spawnCell(world, world.pathogenDefinition, 120, 120)
+    const host = spawnCell(world, definition, 850, 600)
+    world.cells = [pathogen, host]
+    pathogen.decisionTime = 0
+    stepWorld(world, () => 0)
+    expect(pathogen.x).toBeGreaterThan(120)
+    expect(pathogen.y).toBeGreaterThan(120)
+  })
+
   it('普通会补充病菌，简单不会，困难感染宿主定期释放病菌', () => {
     const definition = { ...createDefinition('test'), lifespan: 600, nutrientRate: 0 }
     for (const difficulty of ['easy', 'normal', 'hard'] as const) {
@@ -126,5 +165,27 @@ describe('版本化实验 ZIP', () => {
 
   it('拒绝损坏数据', () => {
     expect(() => importExperiment(new Uint8Array([1, 2, 3]))).toThrow()
+  })
+
+  it('往返保留病原体外观和训练批次设置', () => {
+    const pathogen = { ...PATHOGEN, color: '#123456', style: 'star' as const, speedMin: 20, speedMax: 40 }
+    const world = createWorld([createDefinition('test')], 'normal', undefined, random, pathogen, 1024)
+    const restored = importExperiment(exportExperiment(world))
+    expect(restored.pathogenDefinition.color).toBe('#123456')
+    expect(restored.pathogenDefinition.style).toBe('star')
+    expect(restored.trainingBatchSize).toBe(1024)
+    expect(restored.pathogenDefinition.canSplit).toBe(false)
+  })
+
+  it('旧版实验清单缺少新字段时使用默认病原体和训练批次', () => {
+    const world = createWorld([createDefinition('test')], 'easy', undefined, random)
+    const files = unzipSync(exportExperiment(world))
+    const manifest = JSON.parse(strFromU8(files['experiment.json'])) as Record<string, unknown>
+    delete manifest.pathogen
+    delete manifest.trainingBatchSize
+    files['experiment.json'] = strToU8(JSON.stringify(manifest))
+    const restored = importExperiment(zipSync(files))
+    expect(restored.pathogenDefinition.color).toBe(PATHOGEN.color)
+    expect(restored.trainingBatchSize).toBe(LIMITS.batch)
   })
 })

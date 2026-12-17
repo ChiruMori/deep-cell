@@ -1,4 +1,3 @@
-import { LIMITS } from './definitions'
 import { addEvent } from './mechanics'
 import { modelMatches, networkSchema } from './archive'
 import type { Network, World } from './types'
@@ -16,7 +15,7 @@ export class Trainer {
   constructor(private createWorker: () => TrainingWorker, private notify: () => void) {}
 
   maybeTrain(world: World): void {
-    if (this.disposed || world.training || world.samples.length < LIMITS.batch || world.time < this.retryAt) return
+    if (this.disposed || world.training || world.samples.length < world.trainingBatchSize || world.time < this.retryAt) return
     const samples = world.samples
     world.samples = []
     world.training = true

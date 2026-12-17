@@ -1,16 +1,16 @@
 import { z } from 'zod'
-import type { CellDefinition } from './types'
+import { CELL_STYLES, TRAINING_BATCH_SIZES, type CellDefinition, type CellStyle, type TrainingBatchSize } from './types'
 
 export const LIMITS = {
   types: 6, neurons: 128, population: 240, initialCells: 12,
-  initialPathogens: 14, batch: 256, dt: 0.1, decisionInterval: 0.5,
+  initialPathogens: 14, batch: 512, dt: 0.05, tickMs: 50, decisionInterval: 0.5,
   pathogenInterval: 9, infectionInterval: 7, width: 1000, height: 720,
 } as const
 
 const numberIn = (min: number, max: number) => z.number().finite().min(min).max(max)
 export const definitionSchema = z.object({
   id: z.string().min(1).max(60), name: z.string().trim().min(1).max(20),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i), style: z.enum(['orbit', 'petal', 'lattice']),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i), style: z.enum(CELL_STYLES),
   radius: numberIn(4, 18), vision: numberIn(30, 240),
   visionDirections: numberIn(4, 24).int(), speedMin: numberIn(0, 60), speedMax: numberIn(0, 90),
   lifespan: numberIn(10, 600), nutrientInitial: numberIn(1, 200), nutrientCapacity: numberIn(10, 300),
@@ -19,6 +19,10 @@ export const definitionSchema = z.object({
   canProduce: z.boolean(), canTransfer: z.boolean(), canSplit: z.boolean(), canDifferentiate: z.boolean(),
   differentiationTargets: z.array(z.string()).max(6), immunity: z.enum(['susceptible', 'resistant', 'killer']),
   hiddenLayers: z.array(numberIn(1, 32).int()).min(1).max(4),
+})
+export const pathogenSettingsSchema = definitionSchema.pick({
+  name: true, color: true, style: true, radius: true, vision: true,
+  visionDirections: true, speedMin: true, speedMax: true,
 })
 
 export function createDefinition(id: string = crypto.randomUUID()): CellDefinition {
@@ -66,6 +70,21 @@ export function networkShape(definition: CellDefinition): number[] {
   return [inputNames(definition).length, ...definition.hiddenLayers, outputNames(definition).length]
 }
 
+export function nextCellStyle(definitions: CellDefinition[]): CellStyle {
+  return CELL_STYLES.find(style => definitions.every(definition => definition.style !== style)) ?? CELL_STYLES[0]
+}
+
+export function isTrainingBatchSize(value: number): value is TrainingBatchSize {
+  return TRAINING_BATCH_SIZES.some(size => size === value)
+}
+
+export function pathogenDefinitionErrors(definition: CellDefinition): string[] {
+  const errors: string[] = []
+  if (!pathogenSettingsSchema.safeParse(definition).success) errors.push('病原体基础参数超出允许范围')
+  if (definition.speedMin > definition.speedMax) errors.push('病原体最低速度不能超过最高速度')
+  return errors
+}
+
 export function definitionErrors(definitions: CellDefinition[]): string[] {
   if (!definitions.length || definitions.length > LIMITS.types) return ['请创建 1 至 6 类有效细胞']
   const errors: string[] = []
@@ -73,6 +92,7 @@ export function definitionErrors(definitions: CellDefinition[]): string[] {
   const names = definitions.map(item => item.name.trim())
   if (new Set(ids).size !== ids.length || ids.includes(PATHOGEN.id)) errors.push('细胞标识重复或使用了保留标识')
   if (new Set(names).size !== names.length) errors.push('细胞名称不能重复')
+  if (new Set(definitions.map(item => item.style)).size !== definitions.length) errors.push('每类细胞必须使用不同贴图')
   for (const d of definitions) {
     if (!definitionSchema.safeParse(d).success) errors.push(`${d.name || '未命名细胞'} 的参数超出允许范围`)
     if (d.speedMin > d.speedMax) errors.push(`${d.name} 的最低速度不能超过最高速度`)

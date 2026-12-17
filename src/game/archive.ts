@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { z } from 'zod'
-import { definitionErrors, definitionSchema, networkShape, PATHOGEN } from './definitions'
-import type { Experiment, Network, World } from './types'
+import { definitionErrors, definitionSchema, isTrainingBatchSize, LIMITS, networkShape, PATHOGEN, pathogenSettingsSchema } from './definitions'
+import type { Experiment, Network, TrainingBatchSize, World } from './types'
 
 const finite = z.number().finite()
 export const networkSchema = z.object({
@@ -13,6 +13,8 @@ export const networkSchema = z.object({
 
 const manifestSchema = z.object({
   version: z.literal(1), definitions: z.array(definitionSchema).min(1).max(6), difficulty: z.enum(['easy', 'normal', 'hard']),
+  pathogen: pathogenSettingsSchema.optional(),
+  trainingBatchSize: z.number().refine(isTrainingBatchSize).optional(),
 })
 
 export function modelMatches(model: Network, shape: number[]): boolean {
@@ -23,9 +25,12 @@ export function modelMatches(model: Network, shape: number[]): boolean {
 
 export function exportExperiment(world: World): Uint8Array {
   const files: Record<string, Uint8Array> = {
-    'experiment.json': strToU8(JSON.stringify({ version: 1, definitions: world.definitions, difficulty: world.difficulty })),
+    'experiment.json': strToU8(JSON.stringify({
+      version: 1, definitions: world.definitions, difficulty: world.difficulty,
+      pathogen: pathogenSettingsSchema.parse(world.pathogenDefinition), trainingBatchSize: world.trainingBatchSize,
+    })),
   }
-  ;[...world.definitions, PATHOGEN].forEach((d, index) => {
+  ;[...world.definitions, world.pathogenDefinition].forEach((d, index) => {
     files[`weights/${index}.json`] = strToU8(JSON.stringify(world.models[d.id]))
   })
   return zipSync(files, { level: 6 })
@@ -43,8 +48,10 @@ export function importExperiment(bytes: Uint8Array): Experiment {
   const manifest = manifestSchema.parse(JSON.parse(strFromU8(files['experiment.json'])))
   const errors = definitionErrors(manifest.definitions)
   if (errors.length) throw new Error(errors.join('，'))
+  const pathogenDefinition = { ...PATHOGEN, ...manifest.pathogen }
+  const trainingBatchSize = (manifest.trainingBatchSize ?? LIMITS.batch) as TrainingBatchSize
   const models: Record<string, Network> = {}
-  for (const [index, d] of [...manifest.definitions, PATHOGEN].entries()) {
+  for (const [index, d] of [...manifest.definitions, pathogenDefinition].entries()) {
     const content = files[`weights/${index}.json`]
     if (!content) throw new Error(`存档缺少 ${d.name} 的模型`)
     const model = networkSchema.parse(JSON.parse(strFromU8(content)))
@@ -52,5 +59,5 @@ export function importExperiment(bytes: Uint8Array): Experiment {
     models[d.id] = model
   }
   if (new Set(Object.values(models).map(model => model.generation)).size !== 1) throw new Error('模型代数不一致')
-  return { ...manifest, models }
+  return { ...manifest, pathogenDefinition, trainingBatchSize, models }
 }

@@ -1,4 +1,4 @@
-import { LIMITS, PATHOGEN, definitionErrors } from './definitions'
+import { definitionErrors, isTrainingBatchSize, LIMITS, PATHOGEN, pathogenDefinitionErrors } from './definitions'
 import { createNetwork, forward } from './network'
 import { addEvent, clamp, collect, contact, definitionOf, distance, kill, makeCell, reward, sense } from './mechanics'
 import { performAbilities } from './abilities'
@@ -6,12 +6,17 @@ import type { Cell, CellDefinition, Difficulty, Network, World } from './types'
 
 export const spawnCell = makeCell
 
-export function createWorld(definitions: CellDefinition[], difficulty: Difficulty, models?: Record<string, Network>, random = Math.random): World {
+export function createWorld(
+  definitions: CellDefinition[], difficulty: Difficulty, models?: Record<string, Network>, random = Math.random,
+  pathogenDefinition: CellDefinition = PATHOGEN, trainingBatchSize: World['trainingBatchSize'] = LIMITS.batch,
+): World {
   const errors = definitionErrors(definitions)
+  errors.push(...pathogenDefinitionErrors(pathogenDefinition))
+  if (!isTrainingBatchSize(trainingBatchSize)) errors.push('训练批次选项无效')
   if (errors.length) throw new Error(errors.join('，'))
   const world: World = {
-    definitions: structuredClone(definitions), difficulty,
-    models: models ?? Object.fromEntries([...definitions, PATHOGEN].map(d => [d.id, createNetwork(d, random)])),
+    definitions: structuredClone(definitions), pathogenDefinition: structuredClone(pathogenDefinition), difficulty, trainingBatchSize,
+    models: models ?? Object.fromEntries([...definitions, pathogenDefinition].map(d => [d.id, createNetwork(d, random)])),
     cells: [], safeZone: { x: 500, y: 360, radius: 205 }, time: 0, round: 1,
     roundTime: 0, nextId: 1, samples: [], training: false,
     stats: { born: 0, infected: 0, killed: 0, deaths: 0, reward: 0 }, events: [],
@@ -24,19 +29,19 @@ function spawnPathogen(world: World, random: () => number, near?: Cell): void {
   if (world.cells.filter(cell => cell.life > 0).length >= LIMITS.population) return
   if (near) {
     const angle = random() * Math.PI * 2
-    world.cells.push(makeCell(world, PATHOGEN, near.x + Math.cos(angle) * 26, near.y + Math.sin(angle) * 26))
+    world.cells.push(makeCell(world, world.pathogenDefinition, near.x + Math.cos(angle) * 26, near.y + Math.sin(angle) * 26))
     return
   }
   for (let attempt = 0; attempt < 40; attempt++) {
     const point = { x: 12 + random() * (LIMITS.width - 24), y: 12 + random() * (LIMITS.height - 24) }
     if (distance(point, world.safeZone) > world.safeZone.radius + 15 && world.cells.every(c => distance(point, c) > 28)) {
-      world.cells.push(makeCell(world, PATHOGEN, point.x, point.y))
+      world.cells.push(makeCell(world, world.pathogenDefinition, point.x, point.y))
       return
     }
   }
   // 伪随机测试或空间饱和时使用有限次尝试，不阻塞模拟线程。
   const angle = (world.nextId * 2.4) % (Math.PI * 2)
-  world.cells.push(makeCell(world, PATHOGEN,
+  world.cells.push(makeCell(world, world.pathogenDefinition,
     world.safeZone.x + Math.cos(angle) * 310, world.safeZone.y + Math.sin(angle) * 310))
 }
 

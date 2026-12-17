@@ -1,12 +1,16 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { LIMITS, networkShape } from '../game/definitions'
-import type { CellDefinition } from '../game/types'
+import { LIMITS, nextCellStyle, networkShape } from '../game/definitions'
+import { CELL_STYLES, type CellDefinition, type CellStyle } from '../game/types'
 import { cellSvg } from './cell-art'
 
-interface Props { definitions: CellDefinition[]; activeId: string; setActiveId: (id: string) => void; onChange: (next: CellDefinition[]) => void; disabled?: boolean }
+interface Props { definitions: CellDefinition[]; pathogenDefinition: CellDefinition; activeId: string; setActiveId: (id: string) => void; onChange: (next: CellDefinition[]) => void; onPathogenChange: (next: CellDefinition) => void; disabled?: boolean }
 
-export function Designer({ definitions, activeId, setActiveId, onChange, disabled = false }: Props) {
+const styleNames: Record<CellStyle, string> = {
+  orbit: '轨道', petal: '花瓣', lattice: '晶格', crystal: '晶体', spore: '孢子', star: '星芒',
+}
+
+export function Designer({ definitions, pathogenDefinition, activeId, setActiveId, onChange, onPathogenChange, disabled = false }: Props) {
   const [expanded, setExpanded] = useState(true)
   const active = definitions.find(item => item.id === activeId) ?? definitions[0]
   if (!active) return null
@@ -21,16 +25,27 @@ export function Designer({ definitions, activeId, setActiveId, onChange, disable
       <header className="panel-title"><div><span className="eyebrow">细胞设计</span><h2>谱系与基因型</h2></div><span className="count-pill">{definitions.length} / {LIMITS.types}</span></header>
       {disabled && <p className="notice-line">实验已创建。重置实验后可继续编辑细胞设计。</p>}
       <fieldset className="designer-controls" disabled={disabled}>
+      <details className="pathogen-editor"><summary><span>病原体设置</span><small>能力与免疫规则固定</small></summary>
+        <label className="field-label">名称<input maxLength={20} value={pathogenDefinition.name} onChange={event => onPathogenChange({ ...pathogenDefinition, name: event.target.value })} /></label>
+        <label className="field-label color-field">识别色<input aria-label="病原体颜色" type="color" value={pathogenDefinition.color} onChange={event => onPathogenChange({ ...pathogenDefinition, color: event.target.value })} /></label>
+        <StylePicker value={pathogenDefinition.style} color={pathogenDefinition.color} onChange={style => onPathogenChange({ ...pathogenDefinition, style })} ariaLabel="病原体贴图样式" />
+        <div className="field-grid">
+          <NumberField label="病原体半径" value={pathogenDefinition.radius} min={4} max={18} step={1} unit="px" onChange={radius => onPathogenChange({ ...pathogenDefinition, radius })} />
+          <NumberField label="病原体视野" value={pathogenDefinition.vision} min={30} max={240} step={5} unit="px" onChange={vision => onPathogenChange({ ...pathogenDefinition, vision })} />
+          <NumberField label="病原体最低速度" value={pathogenDefinition.speedMin} min={0} max={60} step={1} unit="px/s" onChange={speedMin => onPathogenChange({ ...pathogenDefinition, speedMin })} />
+          <NumberField label="病原体最高速度" value={pathogenDefinition.speedMax} min={0} max={90} step={1} unit="px/s" onChange={speedMax => onPathogenChange({ ...pathogenDefinition, speedMax })} />
+        </div>
+      </details>
       <div className="type-list">
         {definitions.map(item => <button key={item.id} className={`type-choice ${item.id === active.id ? 'selected' : ''}`} onClick={() => setActiveId(item.id)}>
           <span className="type-dot" style={{ background: item.color }} /> <span className="type-name">{item.name}</span><span className="type-shape">{item.visionDirections}↓ {networkShape(item).join(' · ')}</span>
         </button>)}
-        {definitions.length < LIMITS.types && <button className="add-type" onClick={() => { const id = crypto.randomUUID(); onChange([...definitions, { ...definitions[0], id, name: `新细胞 ${definitions.length + 1}`, differentiationTargets: [] }]); setActiveId(id) }}><Plus size={15} /> 创建细胞类型</button>}
+        {definitions.length < LIMITS.types && <button className="add-type" onClick={() => { const id = crypto.randomUUID(); onChange([...definitions, { ...definitions[0], id, name: `新细胞 ${definitions.length + 1}`, style: nextCellStyle(definitions), differentiationTargets: [] }]); setActiveId(id) }}><Plus size={15} /> 创建细胞类型</button>}
       </div>
       <div className="editor-heading"><div><span className="eyebrow">类型属性</span><strong>{active.name}</strong></div>{definitions.length > 1 && <button className="icon-button danger-quiet" aria-label="删除细胞类型" onClick={() => { const next = definitions.filter(item => item.id !== active.id); onChange(next); setActiveId(next[0].id) }}><Trash2 size={15} /></button>}</div>
       <label className="field-label">名称<input maxLength={20} value={active.name} onChange={e => update({ name: e.target.value })} /></label>
       <label className="field-label color-field">识别色<input aria-label="细胞颜色" type="color" value={active.color} onChange={e => update({ color: e.target.value })} /></label>
-      <div className="art-picker" aria-label="贴图样式">{(['orbit', 'petal', 'lattice'] as const).map((style, index) => <button key={style} className={active.style === style ? 'art-choice selected' : 'art-choice'} aria-label={`样式 ${['轨道', '花瓣', '晶格'][index]}`} onClick={() => update({ style })}><img src={`data:image/svg+xml,${encodeURIComponent(cellSvg(style, active.color))}`} /></button>)}</div>
+      <StylePicker value={active.style} color={active.color} unavailable={definitions.filter(item => item.id !== active.id).map(item => item.style)} onChange={style => update({ style })} ariaLabel="细胞类型贴图样式" />
       <div className="field-grid">
         <NumberField label="细胞半径" value={active.radius} min={4} max={18} step={1} unit="px" onChange={radius => update({ radius })} />
         <NumberField label="感知范围" value={active.vision} min={30} max={240} step={5} unit="px" onChange={vision => update({ vision })} />
@@ -58,6 +73,10 @@ export function Designer({ definitions, activeId, setActiveId, onChange, disable
       </fieldset>
     </section>
   )
+}
+
+function StylePicker({ value, color, unavailable = [], onChange, ariaLabel }: { value: CellStyle; color: string; unavailable?: CellStyle[]; onChange: (style: CellStyle) => void; ariaLabel: string }) {
+  return <div className="art-picker" role="group" aria-label={ariaLabel}>{CELL_STYLES.map(style => <button key={style} className={value === style ? 'art-choice selected' : 'art-choice'} aria-label={`样式 ${styleNames[style]}`} title={unavailable.includes(style) && value !== style ? '其他细胞类型正在使用' : styleNames[style]} disabled={unavailable.includes(style) && value !== style} onClick={() => onChange(style)}><img src={`data:image/svg+xml,${encodeURIComponent(cellSvg(style, color))}`} /></button>)}</div>
 }
 
 function NumberField({ label, value, min, max, step, unit, onChange }: { label: string; value: number; min: number; max: number; step: number; unit: string; onChange: (value: number) => void }) {

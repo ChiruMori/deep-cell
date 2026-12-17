@@ -6,3 +6,13 @@
 
 .designer-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
 .designer-controls:disabled { opacity: .68; }
+
+.art-picker { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.art-choice { width: 100%; height: 37px; }
+.art-choice img { width: 26px; height: 26px; }
+.pathogen-editor { margin: 12px 0; padding: 10px 8px 2px; border: 1px solid var(--line); background: #111b22; }
+.pathogen-editor summary { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; color: #d6c0c4; font-size: 10px; cursor: pointer; }
+.pathogen-editor summary small { color: #89918b; font-size: 8px; }
+.training-rate { display: flex; flex-direction: column; gap: 5px; min-width: 118px; color: #98a39a; font-size: 9px; }
+.training-rate select { height: 30px; border: 1px solid var(--line); border-radius: 3px; padding: 0 7px; color: #d7dbd0; background: #111a21; font: 9px var(--mono); }
+@media(max-width:780px) { .training-rate { flex: 1; } }

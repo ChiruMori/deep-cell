@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, Bug, CirclePause, CirclePlay, Download, Dna, Gauge, Leaf, RotateCcw, Shield, Upload, Waves } from 'lucide-react'
-import { defaultDefinitions, definitionErrors, LIMITS, PATHOGEN } from './game/definitions'
+import { defaultDefinitions, definitionErrors, LIMITS, PATHOGEN, pathogenDefinitionErrors } from './game/definitions'
 import { exportExperiment, importExperiment } from './game/archive'
 import { Trainer } from './game/trainer'
 import { createWorld, stepWorld } from './game/world'
 import type { Cell, Difficulty, World } from './game/types'
+import { TRAINING_BATCH_SIZES, type TrainingBatchSize } from './game/types'
 import { Designer } from './lab/Designer'
 import { Inspector } from './lab/Inspector'
 import { WorldCanvas } from './lab/WorldCanvas'
@@ -21,18 +22,20 @@ function makeTrainer(onUpdate: () => void) {
 
 function App() {
   const [definitions, setDefinitions] = useState(defaultDefinitions)
+  const [pathogenDefinition, setPathogenDefinition] = useState(() => structuredClone(PATHOGEN))
   const [activeType, setActiveType] = useState('stem')
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
+  const [trainingBatchSize, setTrainingBatchSize] = useState<TrainingBatchSize>(LIMITS.batch)
   const [world, setWorld] = useState<World | null>(null)
   const [running, setRunning] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [, setRevision] = useState(0)
+  const [revision, setRevision] = useState(0)
   const [notice, setNotice] = useState('')
   const trainer = useRef<Trainer | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const selected = useMemo(() => world?.cells.find(cell => cell.id === selectedId) ?? null, [world, selectedId])
-  const errors = useMemo(() => definitionErrors(definitions), [definitions])
+  const errors = useMemo(() => [...definitionErrors(definitions), ...pathogenDefinitionErrors(pathogenDefinition)], [definitions, pathogenDefinition])
 
   useEffect(() => () => trainer.current?.dispose(), [])
 
@@ -42,13 +45,13 @@ function App() {
       for (let i = 0; i < speed; i++) stepWorld(world)
       trainer.current?.maybeTrain(world)
       setRevision(value => value + 1)
-    }, 45)
+    }, LIMITS.tickMs)
     return () => window.clearInterval(timer)
   }, [running, speed, world])
 
   function start() {
     trainer.current?.dispose()
-    const next = createWorld(definitions, difficulty)
+    const next = createWorld(definitions, difficulty, undefined, Math.random, pathogenDefinition, trainingBatchSize)
     trainer.current = makeTrainer(() => setRevision(value => value + 1))
     setWorld(next)
     setSelectedId(null)
@@ -87,10 +90,13 @@ function App() {
     try {
       const experiment = importExperiment(new Uint8Array(await file.arrayBuffer()))
       trainer.current?.dispose()
-      const next = createWorld(experiment.definitions, experiment.difficulty, experiment.models)
+      const next = createWorld(experiment.definitions, experiment.difficulty, experiment.models, Math.random,
+        experiment.pathogenDefinition, experiment.trainingBatchSize)
       setDefinitions(experiment.definitions)
+      setPathogenDefinition(experiment.pathogenDefinition)
       setActiveType(experiment.definitions[0].id)
       setDifficulty(experiment.difficulty)
+      setTrainingBatchSize(experiment.trainingBatchSize)
       setWorld(next)
       setSelectedId(null)
       setRunning(false)
@@ -114,16 +120,16 @@ function App() {
 
       <section className="hero-row"><div><span className="eyebrow">人工生命 · 强化学习 · 自组织系统</span><h1>让生命<span>自己找到</span>答案。</h1><p>设计细胞的基因与神经网络。然后，观察它们如何在没有指令的世界里学会生存。</p></div><div className="hero-stamp"><div className="stamp-orbit"><span /><i /><b /></div><span>自主演化<br />正在发生</span></div></section>
 
-      <section className="experiment-toolbar"><div className="experiment-label"><span className="eyebrow">实验设置</span><strong>{world ? `第 ${world.round} 轮 · ${difficultyInfo[world.difficulty].name}环境` : '构建你的第一个生态系统'}</strong></div><div className="difficulty-picker" aria-label="游戏难度">{(['easy', 'normal', 'hard'] as const).map(level => <button key={level} className={difficulty === level ? 'difficulty-option active' : 'difficulty-option'} disabled={Boolean(world)} onClick={() => setDifficulty(level)}><i />{difficultyInfo[level].name}<small>{difficultyInfo[level].note}</small></button>)}</div><div className="run-controls">{running ? <button className="pause-button" onClick={stop}><CirclePause size={18} />暂停实验</button> : <button className="start-button" disabled={errors.length > 0} onClick={start}><CirclePlay size={18} />{world ? '继续演化' : '开始实验'}<span>↗</span></button>}{world && <button className="icon-button" aria-label="重置实验" title="重置实验，保留细胞设计" onClick={restart}><RotateCcw size={16} /></button>}{world && <div className="speed-picker" aria-label="模拟速度">{[1, 2, 4].map(value => <button key={value} className={speed === value ? 'selected' : ''} onClick={() => setSpeed(value)}>{value}×</button>)}</div>}</div></section>
+      <section className="experiment-toolbar"><div className="experiment-label"><span className="eyebrow">实验设置</span><strong>{world ? `第 ${world.round} 轮 · ${difficultyInfo[world.difficulty].name}环境` : '构建你的第一个生态系统'}</strong></div><div className="difficulty-picker" aria-label="游戏难度">{(['easy', 'normal', 'hard'] as const).map(level => <button key={level} className={difficulty === level ? 'difficulty-option active' : 'difficulty-option'} disabled={Boolean(world)} onClick={() => setDifficulty(level)}><i />{difficultyInfo[level].name}<small>{difficultyInfo[level].note}</small></button>)}</div><label className="training-rate">训练频率<select aria-label="训练频率" value={trainingBatchSize} disabled={Boolean(world)} onChange={event => setTrainingBatchSize(Number(event.target.value) as TrainingBatchSize)}>{TRAINING_BATCH_SIZES.map((size, index) => <option key={size} value={size}>{['高频', '标准', '低频'][index]} · {size} 条</option>)}</select></label><div className="run-controls">{running ? <button className="pause-button" onClick={stop}><CirclePause size={18} />暂停实验</button> : <button className="start-button" disabled={errors.length > 0} onClick={start}><CirclePlay size={18} />{world ? '继续演化' : '开始实验'}<span>↗</span></button>}{world && <button className="icon-button" aria-label="重置实验" title="重置实验，保留细胞设计" onClick={restart}><RotateCcw size={16} /></button>}{world && <div className="speed-picker" aria-label="模拟速度">{[1, 2, 4].map(value => <button key={value} className={speed === value ? 'selected' : ''} onClick={() => setSpeed(value)}>{value}×</button>)}</div>}</div></section>
 
       {errors.length > 0 && <div className="validation-banner" role="alert">设计需要调整 · {errors[0]}</div>}
       {notice && <div className="notice-line" role="status">{notice}</div>}
 
       <section className="workspace-grid" aria-label="细胞实验工作区">
-        <Designer definitions={definitions} activeId={activeType} setActiveId={setActiveType} onChange={setDefinitions} disabled={Boolean(world)} />
+        <Designer definitions={definitions} pathogenDefinition={pathogenDefinition} activeId={activeType} setActiveId={setActiveType} onChange={setDefinitions} onPathogenChange={setPathogenDefinition} disabled={Boolean(world)} />
 
-        <section className="center-workspace"><div className="world-heading"><div><span className="eyebrow">模拟空间 · 1000 × 720</span><h2>{world ? `生态系统 · 第 ${world.round} 轮` : '等待生命注入'}</h2></div><span className={`world-state ${running ? 'is-live' : ''}`}><i />{running ? '模拟中' : world ? '已暂停' : '待启动'}</span></div><div className="world-frame"><WorldCanvas world={world} selected={selectedId} onSelect={(cell: Cell) => setSelectedId(cell.id)} />{!world && <div className="world-placeholder"><div className="placeholder-ring"><Waves size={25} /></div><strong>一切生命，始于一个念头。</strong><span>完成左侧基因设计，然后启动你的实验。</span><div className="zone-legend"><i />无菌萌生区 <i className="pathogen-legend" />病原体活动区</div></div>}<div className="canvas-scale"><span>0</span><i /><span>1000 px</span></div><div className="canvas-coordinate">{world ? `T+ ${world.time.toFixed(1)}s` : '待机 · 00:00'}</div></div>
-          <div className="world-stats"><Stat icon={<Leaf size={16} />} label="存活细胞" value={playerCells.length.toString().padStart(2, '0')} detail={`累计诞生 ${world?.stats.born ?? 0}`} tone="green" /><Stat icon={<Bug size={15} />} label="病原体" value={pathogens.toString().padStart(2, '0')} detail={difficultyInfo[difficulty].name + '难度'} tone="rose" /><Stat icon={<Shield size={15} />} label="成功清除" value={(world?.stats.killed ?? 0).toString().padStart(2, '0')} detail="免疫防御" tone="blue" /><Stat icon={<Activity size={15} />} label="训练样本" value={world?.training ? '训练中' : `${sampleCount} / ${LIMITS.batch}`} detail={world?.training ? '模拟继续运行' : '达到批次后训练'} tone="gold" /></div>
+        <section className="center-workspace"><div className="world-heading"><div><span className="eyebrow">模拟空间 · 1000 × 720</span><h2>{world ? `生态系统 · 第 ${world.round} 轮` : '等待生命注入'}</h2></div><span className={`world-state ${running ? 'is-live' : ''}`}><i />{running ? '模拟中' : world ? '已暂停' : '待启动'}</span></div><div className="world-frame"><WorldCanvas world={world} revision={revision} selected={selectedId} onSelect={(cell: Cell) => setSelectedId(cell.id)} />{!world && <div className="world-placeholder"><div className="placeholder-ring"><Waves size={25} /></div><strong>一切生命，始于一个念头。</strong><span>完成左侧基因设计，然后启动你的实验。</span><div className="zone-legend"><i />无菌萌生区 <i className="pathogen-legend" />病原体活动区</div></div>}<div className="canvas-scale"><span>0</span><i /><span>1000 px</span></div><div className="canvas-coordinate">{world ? `T+ ${world.time.toFixed(1)}s` : '待机 · 00:00'}</div></div>
+          <div className="world-stats"><Stat icon={<Leaf size={16} />} label="存活细胞" value={playerCells.length.toString().padStart(2, '0')} detail={`累计诞生 ${world?.stats.born ?? 0}`} tone="green" /><Stat icon={<Bug size={15} />} label="病原体" value={pathogens.toString().padStart(2, '0')} detail={difficultyInfo[difficulty].name + '难度'} tone="rose" /><Stat icon={<Shield size={15} />} label="成功清除" value={(world?.stats.killed ?? 0).toString().padStart(2, '0')} detail="免疫防御" tone="blue" /><Stat icon={<Activity size={15} />} label="训练样本" value={world?.training ? '训练中' : `${sampleCount} / ${world?.trainingBatchSize ?? trainingBatchSize}`} detail={world?.training ? '模拟继续运行' : '达到批次后训练'} tone="gold" /></div>
           <div className="training-footer"><div><span className="eyebrow">神经网络集群</span><strong>{world?.training ? '新一代策略正在后台训练' : generation ? `全体网络 · 第 ${generation} 代策略` : '训练状态 · 等待第一批经验'}</strong><small>{world?.training ? '旧模型继续推理 · 训练期间暂停采样 · 完成后同步切换' : `全局奖励 ${world?.stats.reward.toFixed(1) ?? '0.0'} · 最近 ${generation ? Object.values(world?.models ?? {})[0].history.length : 0} 代损失已记录`}</small></div><div className="cluster-nodes">{definitions.slice(0, 5).map(item => <span key={item.id} title={`${item.name} · 第 ${world?.models[item.id]?.generation ?? 0} 代`} style={{ '--node-color': item.color } as React.CSSProperties} />)}<span title="病原体模型" className="pathogen-node" /></div>{world?.training && <div className="training-progress" />}</div>
           {world?.events.length ? <div className="event-stream"><span className="eyebrow">生态观察记录</span>{world.events.slice(0, 3).map((event, index) => <div key={`${event.time}-${index}`}><span>{event.time.toFixed(0)}s</span>{event.text}</div>)}</div> : <div className="event-stream quiet-stream"><span className="eyebrow">生态观察记录</span><p>实验启动后，这里将记录新生、感染与免疫事件。</p></div>}
         </section>

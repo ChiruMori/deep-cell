@@ -3,9 +3,9 @@ import { LIMITS, PATHOGEN } from '../game/definitions'
 import type { Cell, World } from '../game/types'
 import { drawCell } from './cell-art'
 
-interface Props { world: World | null; selected: number | null; onSelect: (cell: Cell) => void }
+interface Props { world: World | null; revision: number; selected: number | null; onSelect: (cell: Cell) => void }
 
-export function WorldCanvas({ world, selected, onSelect }: Props) {
+export function WorldCanvas({ world, revision, selected, onSelect }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -38,13 +38,13 @@ export function WorldCanvas({ world, selected, onSelect }: Props) {
       context.stroke()
       context.setLineDash([])
       for (const cell of world.cells) {
-        const definition = cell.typeId === PATHOGEN.id ? PATHOGEN : world.definitions.find(d => d.id === cell.typeId)
+        const definition = cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === cell.typeId)
         if (!definition) continue
         const angle = Math.atan2(cell.vy, cell.vx)
         drawCell(context, cell.x, cell.y, definition.radius, cell.infected ? '#ef788e' : definition.color, definition.style, angle, cell.id === selected)
       }
     }
-  }, [world, selected])
+  }, [world, revision, selected])
 
   function selectAt(event: React.PointerEvent<HTMLCanvasElement>) {
     if (!world) return
@@ -52,7 +52,7 @@ export function WorldCanvas({ world, selected, onSelect }: Props) {
     const x = (event.clientX - rect.left) / rect.width * LIMITS.width
     const y = (event.clientY - rect.top) / rect.height * LIMITS.height
     const cell = [...world.cells].reverse().find(candidate => {
-      const definition = candidate.typeId === PATHOGEN.id ? PATHOGEN : world.definitions.find(d => d.id === candidate.typeId)
+      const definition = candidate.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === candidate.typeId)
       return definition && Math.hypot(candidate.x - x, candidate.y - y) < definition.radius * 1.8
     })
     if (cell) onSelect(cell)

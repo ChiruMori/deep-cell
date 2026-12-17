@@ -29,8 +29,8 @@
 ## 技术与工具约束
 
 - Codex 是项目主要 AI 开发工具，开发沟通与新增研发文档默认使用中文。
-- 前端当前使用 React、TypeScript、PixiJS 与 Vite。后端当前使用 Python、FastAPI、PyTorch 与 Ray。
-- Python 虚拟环境使用 uv 管理，当前依赖清单为 `requirements.txt`。不得假设仓库已配置 `uv sync` 所需的项目元数据。
+- 游戏运行端使用 React、TypeScript、Canvas 2D、Web Worker 与 Vite，不连接服务端。
+- Speckit 文档辅助脚本使用 Python，虚拟环境通过 uv 管理，依赖声明在 `pyproject.toml`。
 - 不得让单元测试依赖数据库、Docker、真实请求或需要预先启动的服务。使用 mock 或模拟隔离外部边界。
 
 ## 研发流程
@@ -43,4 +43,4 @@
 
 本宪章约束所有 Speckit 产物和实现决策。若任务要求与宪章冲突，先指出冲突，并通过明确的宪章修订记录解决，不得在 spec、plan 或实现中默默绕过。
 
-**版本** 1.0.0　**批准日期** 2026-12-17　**最后修订日期** 2026-12-17
+**版本** 1.0.1　**批准日期** 2026-12-17　**最后修订日期** 2026-12-18

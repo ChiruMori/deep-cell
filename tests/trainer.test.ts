@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createDefinition, LIMITS, PATHOGEN } from '../src/game/definitions'
 import { Trainer, type TrainingWorker } from '../src/game/trainer'
 import { createWorld } from '../src/game/world'
+import { stepWorld } from '../src/game/world'
 import type { Network, Sample, World } from '../src/game/types'
 
 function makeWorker() {
@@ -81,5 +82,29 @@ describe('后台训练协调', () => {
     expect(world.samples).toBe(samples)
     expect(world.models).toBe(originalModels)
     expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('低频批次未满足前不启动训练，训练期间世界仍向前推进', () => {
+    const world = createWorld([createDefinition('cell')], 'easy', undefined, Math.random, undefined, 1024)
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+    world.samples = Array.from({ length: 512 }, () => ({ typeId: 'cell', inputs: [], actions: [], reward: 1 }))
+    trainer.maybeTrain(world)
+    expect(world.training).toBe(false)
+    expect(worker.postMessage).not.toHaveBeenCalled()
+
+    world.samples = Array.from({ length: 1024 }, () => ({ typeId: 'cell', inputs: [], actions: [], reward: 1 }))
+    trainer.maybeTrain(world)
+    const cell = world.cells[0]
+    cell.vx = 10
+    cell.vy = 0
+    cell.decisionTime = 1
+    const startX = cell.x
+    const startTime = world.time
+    stepWorld(world)
+    expect(world.training).toBe(true)
+    expect(world.time).toBeGreaterThan(startTime)
+    expect(cell.x).toBeGreaterThan(startX)
+    trainer.dispose()
   })
 })

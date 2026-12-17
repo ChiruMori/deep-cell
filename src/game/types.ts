@@ -1,6 +1,9 @@
 export type Difficulty = 'easy' | 'normal' | 'hard'
 export type Immunity = 'susceptible' | 'resistant' | 'killer'
-export type CellStyle = 'orbit' | 'petal' | 'lattice'
+export const CELL_STYLES = ['orbit', 'petal', 'lattice', 'crystal', 'spore', 'star'] as const
+export type CellStyle = typeof CELL_STYLES[number]
+export const TRAINING_BATCH_SIZES = [256, 512, 1024] as const
+export type TrainingBatchSize = typeof TRAINING_BATCH_SIZES[number]
 
 export interface CellDefinition {
   id: string
@@ -76,7 +79,9 @@ export interface Cell {
 
 export interface World {
   definitions: CellDefinition[]
+  pathogenDefinition: CellDefinition
   difficulty: Difficulty
+  trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
   cells: Cell[]
   safeZone: { x: number; y: number; radius: number }
@@ -93,6 +98,8 @@ export interface World {
 export interface Experiment {
   version: 1
   definitions: CellDefinition[]
+  pathogenDefinition: CellDefinition
   difficulty: Difficulty
+  trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
 }
