@@ -1,5 +1,6 @@
 export type Difficulty = 'easy' | 'normal' | 'hard'
 export type Immunity = 'susceptible' | 'resistant' | 'killer'
+export const INFECTED = 'infected'
 export const CELL_STYLES = ['orbit', 'petal', 'lattice', 'crystal', 'spore', 'star'] as const
 export type CellStyle = typeof CELL_STYLES[number]
 export const TRAINING_BATCH_SIZES = [256, 512, 1024] as const
@@ -51,10 +52,18 @@ export interface Network {
 }
 
 export interface Sample {
+  /** 样本归属的策略模型键，感染宿主统一使用 INFECTED。 */
   typeId: string
   inputs: number[]
   actions: number[]
+  /** 按输出神经元记录的能力结果，避免多个同时动作共享同一份能力奖励。 */
+  actionRewards?: number[]
   reward: number
+}
+
+export interface LineageCredit {
+  sample: Sample
+  rewardAtDifferentiation: number
 }
 
 export interface Cell {
@@ -75,11 +84,15 @@ export interface Cell {
   outputs: number[]
   actions: number[]
   pending: Sample | null
+  deferredReward: number
+  lifetimeReward: number
+  lineageCredits: LineageCredit[]
 }
 
 export interface World {
   definitions: CellDefinition[]
   pathogenDefinition: CellDefinition
+  infectedDefinition: CellDefinition
   difficulty: Difficulty
   trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
@@ -99,6 +112,7 @@ export interface Experiment {
   version: 1
   definitions: CellDefinition[]
   pathogenDefinition: CellDefinition
+  infectedDefinition: CellDefinition
   difficulty: Difficulty
   trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>

@@ -4,13 +4,13 @@ import { LIMITS, nextCellStyle, networkShape } from '../game/definitions'
 import { CELL_STYLES, type CellDefinition, type CellStyle } from '../game/types'
 import { cellSvg } from './cell-art'
 
-interface Props { definitions: CellDefinition[]; pathogenDefinition: CellDefinition; activeId: string; setActiveId: (id: string) => void; onChange: (next: CellDefinition[]) => void; onPathogenChange: (next: CellDefinition) => void; disabled?: boolean }
+interface Props { definitions: CellDefinition[]; pathogenDefinition: CellDefinition; infectedDefinition: CellDefinition; activeId: string; setActiveId: (id: string) => void; onChange: (next: CellDefinition[]) => void; onPathogenChange: (next: CellDefinition) => void; onInfectedChange: (next: CellDefinition) => void; disabled?: boolean }
 
 const styleNames: Record<CellStyle, string> = {
   orbit: '轨道', petal: '花瓣', lattice: '晶格', crystal: '晶体', spore: '孢子', star: '星芒',
 }
 
-export function Designer({ definitions, pathogenDefinition, activeId, setActiveId, onChange, onPathogenChange, disabled = false }: Props) {
+export function Designer({ definitions, pathogenDefinition, infectedDefinition, activeId, setActiveId, onChange, onPathogenChange, onInfectedChange, disabled = false }: Props) {
   const [expanded, setExpanded] = useState(true)
   const active = definitions.find(item => item.id === activeId) ?? definitions[0]
   if (!active) return null
@@ -36,12 +36,27 @@ export function Designer({ definitions, pathogenDefinition, activeId, setActiveI
           <NumberField label="病原体最高速度" value={pathogenDefinition.speedMax} min={0} max={90} step={1} unit="px/s" onChange={speedMax => onPathogenChange({ ...pathogenDefinition, speedMax })} />
         </div>
       </details>
+      <details className="pathogen-editor"><summary><span>感染宿主设置</span><small>独立策略网络与有限寿命</small></summary>
+        <label className="field-label">名称<input maxLength={20} value={infectedDefinition.name} onChange={event => onInfectedChange({ ...infectedDefinition, name: event.target.value })} /></label>
+        <label className="field-label color-field">识别色<input aria-label="感染宿主颜色" type="color" value={infectedDefinition.color} onChange={event => onInfectedChange({ ...infectedDefinition, color: event.target.value })} /></label>
+        <StylePicker value={infectedDefinition.style} color={infectedDefinition.color} onChange={style => onInfectedChange({ ...infectedDefinition, style })} ariaLabel="感染宿主贴图样式" />
+        <div className="field-grid">
+          <NumberField label="感染宿主半径" value={infectedDefinition.radius} min={4} max={18} step={1} unit="px" onChange={radius => onInfectedChange({ ...infectedDefinition, radius })} />
+          <NumberField label="感知范围" value={infectedDefinition.vision} min={30} max={240} step={5} unit="px" onChange={vision => onInfectedChange({ ...infectedDefinition, vision })} />
+          <NumberField label="感染宿主感知方向" value={infectedDefinition.visionDirections} min={4} max={24} step={1} unit="向" onChange={visionDirections => onInfectedChange({ ...infectedDefinition, visionDirections })} />
+          <NumberField label="最低速度" value={infectedDefinition.speedMin} min={0} max={60} step={1} unit="px/s" onChange={speedMin => onInfectedChange({ ...infectedDefinition, speedMin })} />
+          <NumberField label="最高速度" value={infectedDefinition.speedMax} min={0} max={90} step={1} unit="px/s" onChange={speedMax => onInfectedChange({ ...infectedDefinition, speedMax })} />
+          <NumberField label="感染后寿命" value={infectedDefinition.lifespan} min={10} max={600} step={5} unit="s" onChange={lifespan => onInfectedChange({ ...infectedDefinition, lifespan })} />
+        </div>
+      </details>
+      </fieldset>
       <div className="type-list">
         {definitions.map(item => <button key={item.id} className={`type-choice ${item.id === active.id ? 'selected' : ''}`} onClick={() => setActiveId(item.id)}>
           <span className="type-dot" style={{ background: item.color }} /> <span className="type-name">{item.name}</span><span className="type-shape">{item.visionDirections}↓ {networkShape(item).join(' · ')}</span>
         </button>)}
         {definitions.length < LIMITS.types && <button className="add-type" onClick={() => { const id = crypto.randomUUID(); onChange([...definitions, { ...definitions[0], id, name: `新细胞 ${definitions.length + 1}`, style: nextCellStyle(definitions), differentiationTargets: [] }]); setActiveId(id) }}><Plus size={15} /> 创建细胞类型</button>}
       </div>
+      <fieldset className="designer-controls" disabled={disabled}>
       <div className="editor-heading"><div><span className="eyebrow">类型属性</span><strong>{active.name}</strong></div>{definitions.length > 1 && <button className="icon-button danger-quiet" aria-label="删除细胞类型" onClick={() => { const next = definitions.filter(item => item.id !== active.id); onChange(next); setActiveId(next[0].id) }}><Trash2 size={15} /></button>}</div>
       <label className="field-label">名称<input maxLength={20} value={active.name} onChange={e => update({ name: e.target.value })} /></label>
       <label className="field-label color-field">识别色<input aria-label="细胞颜色" type="color" value={active.color} onChange={e => update({ color: e.target.value })} /></label>

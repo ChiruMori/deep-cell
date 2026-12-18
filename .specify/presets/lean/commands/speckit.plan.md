@@ -14,5 +14,5 @@ $ARGUMENTS
 2. 阅读宪章、`AGENTS.md`、`spec.md` 和相关 `docs/` 专题。
 3. 检查仓库结构和 `package.json`、`requirements.txt` 等配置，只陈述实际存在的工具和依赖。
 4. 使用中文生成 `plan.md`，说明设计、影响文件、接口或数据流、风险、测试隔离方案和当前可执行的验证命令。
-5. 计划涉及 Python 环境时使用 uv 管理虚拟环境，当前依赖清单仍为 `requirements.txt`。不要假设项目已配置 `uv sync` 所需的项目元数据。
+5. 项目与辅助脚本优先使用 Node.js 工具链。除非功能确实依赖 Python 生态，否则不要新增 Python 环境与依赖。
 6. 依据宪章检查测试、可维护性、文档更新和 Git 交付要求。

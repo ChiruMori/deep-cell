@@ -331,31 +331,6 @@ function Format-SpecKitCommand {
     return "`$speckit$separator$name"
 }
 
-# Find a usable Python 3 executable (python3, python, or py -3).
-# Returns the command/arguments as an array, or $null if none found.
-function Get-Python3Command {
-    # SPECKIT_PYTHON_EXECUTABLE is the canonical override; SPECKIT_PYTHON is
-    # kept as a deprecated fallback (still used by update-agent-context.sh).
-    $override = if ($env:SPECKIT_PYTHON_EXECUTABLE) { $env:SPECKIT_PYTHON_EXECUTABLE } else { $env:SPECKIT_PYTHON }
-    if ($override -and (Get-Command $override -ErrorAction SilentlyContinue)) {
-        $ver = & $override --version 2>&1
-        if ($ver -match 'Python 3') {
-            & $override -c 'import yaml' *> $null
-            if ($LASTEXITCODE -eq 0) { return @($override) }
-        }
-    }
-    if (Get-Command python3 -ErrorAction SilentlyContinue) { return @('python3') }
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        $ver = & python --version 2>&1
-        if ($ver -match 'Python 3') { return @('python') }
-    }
-    if (Get-Command py -ErrorAction SilentlyContinue) {
-        $ver = & py -3 --version 2>&1
-        if ($ver -match 'Python 3') { return @('py', '-3') }
-    }
-    return $null
-}
-
 function Get-NormalizedPriority {
     param($Value)
 
@@ -553,10 +528,7 @@ function Resolve-TemplateContent {
     $layerStrategies = @()
     $layerSelectors = @()
     $layerPresets = @()
-    $sectionEngine = Join-Path $PSScriptRoot 'markdown_sections.py'
-    if (-not (Test-Path -LiteralPath $sectionEngine)) {
-        $sectionEngine = Join-Path $PSScriptRoot '../../src/specify_cli/markdown_sections.py'
-    }
+    $nodeHelper = Join-Path $PSScriptRoot 'speckit-helper.mjs'
 
     # Priority 1: Project overrides (always "replace")
     $override = Join-Path $base "overrides/$TemplateName.md"
@@ -621,109 +593,28 @@ function Resolve-TemplateContent {
                 ForEach-Object { $_.Name }
         }
 
-        $pyCmd = @(Get-Python3Command)
+        $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+        if (-not $nodeCommand) { throw "Node.js is required to resolve preset template composition" }
         foreach ($presetId in $sortedPresets) {
-                # Read strategy and file path from preset manifest
+                # Resolve preset metadata with the repository's Node.js helper.
                 $strategy = 'replace'
                 $selector = ''
                 $manifestFilePath = ''
                 $manifestDeclared = $false
                 $manifest = Join-Path $presetsDir "$presetId/preset.yml"
-                if ((Test-Path -LiteralPath $manifest) -and -not $pyCmd) {
-                    throw "Python 3 and PyYAML are required to resolve preset template composition"
-                }
                 if (Test-Path -LiteralPath $manifest) {
-                    try {
-                        # Use Python to parse YAML manifest for strategy and file path
-                        $pyArgs = if ($pyCmd.Count -gt 1) { $pyCmd[1..($pyCmd.Count-1)] } else { @() }
-                        $pyStderrFile = [System.IO.Path]::GetTempFileName()
-                        $savedErrorActionPreference = $ErrorActionPreference
-                        try {
-                            $ErrorActionPreference = 'Continue'
-                            $stratResult = & $pyCmd[0] @pyArgs -c @"
-import sys, base64
-try:
-    import yaml
-except ImportError:
-    sys.exit(2)
-try:
-    with open(sys.argv[1], encoding='utf-8') as f:
-        data = yaml.safe_load(f)
-    if not isinstance(data, dict):
-        raise ValueError('manifest root must be a mapping')
-    if 'provides' not in data:
-        raise ValueError('manifest missing provides section')
-    provides = data['provides']
-    if not isinstance(provides, dict):
-        raise ValueError('manifest provides must be a mapping')
-    if 'templates' not in provides:
-        raise ValueError('manifest provides missing templates')
-    templates = provides['templates']
-    if not isinstance(templates, list):
-        raise ValueError('manifest templates must be a list')
-    if not templates:
-        raise ValueError('manifest must provide at least one template')
-    valid_types = ('template', 'command', 'script')
-    valid_strategies = ('replace', 'prepend', 'append', 'wrap', 'replace-section')
-    for t in templates:
-        if not isinstance(t, dict):
-            raise ValueError('manifest template entries must be mappings')
-        if 'type' not in t or 'name' not in t or 'file' not in t:
-            raise ValueError('manifest template entry missing type, name, or file')
-        for field in ('type', 'name', 'file'):
-            if not isinstance(t[field], str):
-                raise ValueError('manifest template ' + field + ' must be a string')
-        if t['type'] not in valid_types:
-            raise ValueError('invalid manifest template type')
-        strategy = t.get('strategy', 'replace')
-        if not isinstance(strategy, str):
-            raise ValueError('manifest template strategy must be a string')
-        strategy = strategy.lower()
-        if strategy not in valid_strategies:
-            raise ValueError('invalid manifest template strategy')
-        if t['type'] == 'script' and strategy not in ('replace', 'wrap'):
-            raise ValueError('invalid manifest script strategy')
-        if strategy == 'replace-section' or 'selector' in t:
-            import runpy
-            engine = runpy.run_path(sys.argv[3])
-            engine['validate_section_selector'](strategy, t.get('selector'), present='selector' in t)
-    for t in templates:
-        if t.get('name') == sys.argv[2] and t.get('type', 'template') == 'template':
-            file_value = base64.b64encode(t.get('file', '').encode('utf-8')).decode('ascii')
-            strategy = t.get('strategy', 'replace')
-            selector = base64.b64encode(t.get('selector', '').encode('utf-8')).decode('ascii')
-            print('found\t' + strategy + '\t' + file_value + '\t' + selector)
-            sys.exit(0)
-    print('absent\treplace\t')
-except Exception as exc:
-    with open(sys.argv[4], 'w', encoding='utf-8') as err_out:
-        err_out.write(f'manifest_invalid: {exc}')
-    sys.exit(3)
-"@ $manifest $TemplateName $sectionEngine $pyStderrFile 2>$null
-                        } finally {
-                            $ErrorActionPreference = $savedErrorActionPreference
+                    $result = & $nodeCommand.Source $nodeHelper preset --manifest $manifest --template $TemplateName 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "Invalid preset manifest ${manifest}: $($result -join ' ')" }
+                    if ($result) {
+                        $parts = ($result -join "`n").Trim() -split "`t", 4
+                        $manifestDeclared = $parts[0] -eq 'found'
+                        $strategy = $parts[1].ToLowerInvariant()
+                        if ($parts.Count -gt 2 -and $parts[2]) {
+                            $manifestFilePath = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($parts[2]))
                         }
-                        if ($LASTEXITCODE -ne 0) {
-                            if ($LASTEXITCODE -eq 2) {
-                                throw "PyYAML is required to resolve preset template composition"
-                            }
-                            $detail = [System.IO.File]::ReadAllText($pyStderrFile, [System.Text.Encoding]::UTF8)
-                            if (-not $detail) { $detail = "python exited with code $LASTEXITCODE" }
-                            throw "Invalid preset manifest ${manifest}: $detail"
+                        if ($parts.Count -gt 3 -and $parts[3]) {
+                            $selector = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($parts[3]))
                         }
-                        if ($stratResult) {
-                            $parts = $stratResult.Trim() -split "`t", 4
-                            $manifestDeclared = $parts[0] -eq 'found'
-                            $strategy = $parts[1].ToLowerInvariant()
-                            if ($parts.Count -gt 2 -and $parts[2]) {
-                                $manifestFilePath = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($parts[2]))
-                            }
-                            if ($parts.Count -gt 3) { $selector = $parts[3] }
-                        }
-                        Remove-Item -LiteralPath $pyStderrFile -Force -ErrorAction SilentlyContinue
-                    } catch {
-                        if ($pyStderrFile) { Remove-Item -LiteralPath $pyStderrFile -Force -ErrorAction SilentlyContinue }
-                        throw
                     }
                 }
                 # Try manifest file path first, then convention path
@@ -839,17 +730,11 @@ except Exception as exc:
                 try {
                     $utf8 = New-Object System.Text.UTF8Encoding($false)
                     [System.IO.File]::WriteAllText($inputFile, $content, $utf8)
-                    $pyArgs = if ($pyCmd.Count -gt 1) { $pyCmd[1..($pyCmd.Count-1)] } else { @() }
-                    $savedErrorActionPreference = $ErrorActionPreference
-                    try {
-                        $ErrorActionPreference = 'Continue'
-                        & $pyCmd[0] @pyArgs $sectionEngine `
-                            --preset $layerPresets[$i] --artifact $TemplateName `
-                            --input $inputFile --output $outputFile `
-                            --selector-base64 -- $layerSelectors[$i] $path 2>$errorFile
-                    } finally {
-                        $ErrorActionPreference = $savedErrorActionPreference
-                    }
+                    $result = & $nodeCommand.Source $nodeHelper replace-section `
+                        --preset $layerPresets[$i] --artifact $TemplateName `
+                        --input $inputFile --output $outputFile `
+                        --selector-base64 $layerSelectors[$i] --replacement $path `
+                        --contribution $path 2>$errorFile
                     if ($LASTEXITCODE -ne 0) {
                         throw [System.IO.File]::ReadAllText($errorFile, [System.Text.Encoding]::UTF8)
                     }

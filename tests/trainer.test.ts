@@ -3,6 +3,8 @@ import { createDefinition, LIMITS, PATHOGEN } from '../src/game/definitions'
 import { Trainer, type TrainingWorker } from '../src/game/trainer'
 import { createWorld } from '../src/game/world'
 import { stepWorld } from '../src/game/world'
+import { reward } from '../src/game/mechanics'
+import { INFECTED } from '../src/game/types'
 import type { Network, Sample, World } from '../src/game/types'
 
 function makeWorker() {
@@ -47,6 +49,7 @@ describe('后台训练协调', () => {
     expect(world.training).toBe(false)
     expect(world.models).toBe(models)
     expect(world.models[PATHOGEN.id].generation).toBe(1)
+    expect(world.models[INFECTED].generation).toBe(1)
     expect(worker.terminate).toHaveBeenCalledOnce()
     expect(notify).toHaveBeenCalledTimes(2)
   })
@@ -105,6 +108,21 @@ describe('后台训练协调', () => {
     expect(world.training).toBe(true)
     expect(world.time).toBeGreaterThan(startTime)
     expect(cell.x).toBeGreaterThan(startX)
+    trainer.dispose()
+  })
+
+  it('训练中的新奖励进入后续缓冲，不修改已提交的批次样本', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    const batch = fillBatch(world)
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+    trainer.maybeTrain(world)
+    const decisionCell = world.cells.find(cell => cell.typeId === 'cell')!
+    const submittedReward = batch[0].reward
+    reward(world, decisionCell, 0.8)
+    expect(batch[0].reward).toBe(submittedReward)
+    expect(decisionCell.deferredReward).toBe(0.8)
+    expect(world.samples).toEqual([])
     trainer.dispose()
   })
 })

@@ -20,6 +20,18 @@ describe('实验室交互', () => {
     expect(screen.getByRole('button', { name: /重置实验/ })).toBeEnabled()
   })
 
+  it('实验开始后可切换类型查看只读配置，并可查看感染宿主参数', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: /开始实验/ }))
+    await user.click(screen.getByRole('button', { name: /光合生产者/ }))
+    expect(screen.getByDisplayValue('光合生产者')).toBeDisabled()
+    const infectedSettings = screen.getByText('感染宿主设置').closest('details')!
+    await user.click(screen.getByText('感染宿主设置'))
+    expect(within(infectedSettings).getByDisplayValue('感染宿主')).toBeDisabled()
+    expect(within(infectedSettings).getByLabelText('感染宿主颜色')).toBeDisabled()
+  })
+
   it('允许开始前编辑细胞名称', async () => {
     const user = userEvent.setup()
     render(<App />)

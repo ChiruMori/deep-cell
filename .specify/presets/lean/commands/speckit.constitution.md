@@ -32,4 +32,4 @@ propagating constitution-driven changes to dependent Spec Kit artifacts.
    - Project name, guiding principles, non-negotiable rules
    - Derive from user input and existing repo context (README, docs)
    - Write the constitution in Chinese for this project
-   - Preserve the existing project-specific testing, coding, documentation, uv, and Git principles unless the user explicitly revises them
+   - Preserve the existing project-specific testing, coding, documentation, Node.js, and Git principles unless the user explicitly revises them

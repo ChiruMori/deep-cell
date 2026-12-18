@@ -1,6 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { z } from 'zod'
-import { definitionErrors, definitionSchema, isTrainingBatchSize, LIMITS, networkShape, PATHOGEN, pathogenSettingsSchema } from './definitions'
+import { definitionErrors, definitionSchema, INFECTED_DEFINITION, infectedSettingsSchema, isTrainingBatchSize, LIMITS, networkShape, PATHOGEN, pathogenSettingsSchema } from './definitions'
+import { INFECTED } from './types'
+import { createNetwork } from './network'
 import type { Experiment, Network, TrainingBatchSize, World } from './types'
 
 const finite = z.number().finite()
@@ -14,6 +16,7 @@ export const networkSchema = z.object({
 const manifestSchema = z.object({
   version: z.literal(1), definitions: z.array(definitionSchema).min(1).max(6), difficulty: z.enum(['easy', 'normal', 'hard']),
   pathogen: pathogenSettingsSchema.optional(),
+  infectedDefinition: infectedSettingsSchema.optional(),
   trainingBatchSize: z.number().refine(isTrainingBatchSize).optional(),
 })
 
@@ -27,10 +30,11 @@ export function exportExperiment(world: World): Uint8Array {
   const files: Record<string, Uint8Array> = {
     'experiment.json': strToU8(JSON.stringify({
       version: 1, definitions: world.definitions, difficulty: world.difficulty,
-      pathogen: pathogenSettingsSchema.parse(world.pathogenDefinition), trainingBatchSize: world.trainingBatchSize,
+      pathogen: pathogenSettingsSchema.parse(world.pathogenDefinition), infectedDefinition: infectedSettingsSchema.parse(world.infectedDefinition),
+      trainingBatchSize: world.trainingBatchSize,
     })),
   }
-  ;[...world.definitions, world.pathogenDefinition].forEach((d, index) => {
+  ;[...world.definitions, world.pathogenDefinition, world.infectedDefinition].forEach((d, index) => {
     files[`weights/${index}.json`] = strToU8(JSON.stringify(world.models[d.id]))
   })
   return zipSync(files, { level: 6 })
@@ -42,13 +46,14 @@ export function importExperiment(bytes: Uint8Array): Experiment {
   const files = unzipSync(bytes, { filter: file => {
     total += file.originalSize
     if (total > 10_000_000) throw new Error('存档解压后过大')
-    return file.name === 'experiment.json' || /^weights\/[0-6]\.json$/.test(file.name)
+    return file.name === 'experiment.json' || /^weights\/[0-7]\.json$/.test(file.name)
   } })
   if (!files['experiment.json']) throw new Error('存档缺少实验配置')
   const manifest = manifestSchema.parse(JSON.parse(strFromU8(files['experiment.json'])))
   const errors = definitionErrors(manifest.definitions)
   if (errors.length) throw new Error(errors.join('，'))
   const pathogenDefinition = { ...PATHOGEN, ...manifest.pathogen }
+  const infectedDefinition = { ...INFECTED_DEFINITION, ...manifest.infectedDefinition }
   const trainingBatchSize = (manifest.trainingBatchSize ?? LIMITS.batch) as TrainingBatchSize
   const models: Record<string, Network> = {}
   for (const [index, d] of [...manifest.definitions, pathogenDefinition].entries()) {
@@ -59,5 +64,16 @@ export function importExperiment(bytes: Uint8Array): Experiment {
     models[d.id] = model
   }
   if (new Set(Object.values(models).map(model => model.generation)).size !== 1) throw new Error('模型代数不一致')
-  return { ...manifest, pathogenDefinition, trainingBatchSize, models }
+  const infectedContent = files[`weights/${manifest.definitions.length + 1}.json`]
+  if (infectedContent) {
+    const model = networkSchema.parse(JSON.parse(strFromU8(infectedContent)))
+    if (!modelMatches(model, networkShape(infectedDefinition))) throw new Error('感染者的网络形状不匹配')
+    models[INFECTED] = model
+  } else {
+    models[INFECTED] = createNetwork(infectedDefinition)
+    const generation = Math.min(...Object.values(models).map(model => model.generation))
+    models[INFECTED].generation = generation
+  }
+  if (new Set(Object.values(models).map(model => model.generation)).size !== 1) throw new Error('模型代数不一致')
+  return { ...manifest, infectedDefinition, pathogenDefinition, trainingBatchSize, models }
 }

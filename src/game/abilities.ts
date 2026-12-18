@@ -1,45 +1,48 @@
 import { LIMITS, PATHOGEN } from './definitions'
-import { clamp, collect, definitionOf, distance, kill, makeCell, reward } from './mechanics'
-import type { Cell, CellDefinition, World } from './types'
+import { clamp, definitionOf, distance, kill, makeCell, rememberDifferentiation, reward, rewardAction, rewardNearby } from './mechanics'
+import { INFECTED, type Cell, type CellDefinition, type World } from './types'
 
-function produce(world: World, cell: Cell, d: CellDefinition): void {
-  const amount = Math.min(d.productionRate, d.nutrientCapacity - cell.nutrient)
+function produce(world: World, cell: Cell, definition: CellDefinition, actionIndex: number): void {
+  const amount = Math.min(definition.productionRate, definition.nutrientCapacity - cell.nutrient)
   cell.nutrient += amount
-  reward(world, cell, amount > 0 ? 0.2 : -0.05)
+  rewardAction(world, cell, actionIndex, amount > 0 ? Math.min(1, amount * 0.08) : -0.1)
 }
 
-function transfer(world: World, cell: Cell, d: CellDefinition): void {
+function transfer(world: World, cell: Cell, definition: CellDefinition, actionIndex: number): void {
   const target = world.cells.filter(other => other !== cell && other.typeId !== PATHOGEN.id && !other.infected && other.life > 0)
-    .filter(other => distance(cell, other) < d.vision * 0.55)
-    .sort((a, b) => a.nutrient / definitionOf(world, a.typeId).nutrientCapacity - b.nutrient / definitionOf(world, b.typeId).nutrientCapacity)[0]
-  if (!target || cell.nutrient < d.nutrientCapacity * 0.4) return reward(world, cell, -0.08)
-  const targetDefinition = definitionOf(world, target.typeId)
-  const amount = Math.max(0, Math.min(d.transferRate, cell.nutrient - d.nutrientCapacity * 0.35, targetDefinition.nutrientCapacity - target.nutrient))
+    .filter(other => distance(cell, other) < definition.vision * 0.55)
+    .sort((a, b) => a.nutrient / definitionOf(world, a).nutrientCapacity - b.nutrient / definitionOf(world, b).nutrientCapacity)[0]
+  if (!target || cell.nutrient < definition.nutrientCapacity * 0.4) return rewardAction(world, cell, actionIndex, -0.15)
+  const targetDefinition = definitionOf(world, target)
+  const amount = Math.max(0, Math.min(definition.transferRate, cell.nutrient - definition.nutrientCapacity * 0.35, targetDefinition.nutrientCapacity - target.nutrient))
+  if (!amount) return rewardAction(world, cell, actionIndex, -0.15)
   cell.nutrient -= amount
   target.nutrient += amount
-  reward(world, cell, amount > 0 ? 0.5 : -0.08)
+  rewardAction(world, cell, actionIndex, Math.min(2, amount * 0.04))
+  reward(world, target, 0.1)
 }
 
-function split(world: World, cell: Cell, d: CellDefinition, random: () => number): void {
-  if (cell.cooldown > 0 || world.cells.length >= LIMITS.population || cell.nutrient < d.splitCost + 20) {
-    return reward(world, cell, -0.08)
+function split(world: World, cell: Cell, definition: CellDefinition, random: () => number, actionIndex: number): void {
+  if (cell.cooldown > 0 || world.cells.length >= LIMITS.population || cell.nutrient < definition.splitCost + 20) {
+    return rewardAction(world, cell, actionIndex, -0.15)
   }
   const angle = random() * Math.PI * 2
-  const child = makeCell(world, d, cell.x + Math.cos(angle) * d.radius * 2.2, cell.y + Math.sin(angle) * d.radius * 2.2)
-  const remaining = (cell.nutrient - d.splitCost) / 2
+  const child = makeCell(world, definition, cell.x + Math.cos(angle) * definition.radius * 2.2,
+    cell.y + Math.sin(angle) * definition.radius * 2.2, random)
+  const remaining = (cell.nutrient - definition.splitCost) / 2
   cell.nutrient = remaining
   child.nutrient = remaining
-  cell.cooldown = d.cooldown
+  cell.cooldown = definition.cooldown
   world.cells.push(child)
   world.stats.born++
-  reward(world, cell, 1.2)
+  rewardAction(world, cell, actionIndex, 1.2)
 }
 
-function differentiate(world: World, cell: Cell, targetId: string): void {
-  if (cell.cooldown > 0 || cell.nutrient < 15) return reward(world, cell, -0.08)
+function differentiate(world: World, cell: Cell, targetId: string, actionIndex: number): void {
+  if (cell.cooldown > 0 || cell.nutrient < 15) return rewardAction(world, cell, actionIndex, -0.15)
   const target = definitionOf(world, targetId)
-  reward(world, cell, 0.7)
-  collect(world, cell)
+  rewardAction(world, cell, actionIndex, 0.7)
+  rememberDifferentiation(cell)
   cell.typeId = targetId
   cell.nutrient = clamp(cell.nutrient - 5, 0, target.nutrientCapacity)
   cell.life = Math.min(cell.life, target.lifespan)
@@ -50,27 +53,56 @@ function differentiate(world: World, cell: Cell, targetId: string): void {
   cell.actions = []
 }
 
-function clearThreat(world: World, cell: Cell, d: CellDefinition): void {
-  const target = world.cells.find(other => other !== cell && other.life > 0 && (other.typeId === PATHOGEN.id || other.infected)
-    && distance(cell, other) <= d.radius * 2 + 20)
-  if (!target) return reward(world, cell, -0.05)
+function clearTarget(world: World, cell: Cell, definition: CellDefinition, actionIndex: number): void {
+  const target = world.cells.filter(other => other !== cell && other.life > 0
+    && distance(cell, other) <= definition.radius * 2 + 20)
+    .sort((a, b) => distance(cell, a) - distance(cell, b))[0]
+  if (!target) return rewardAction(world, cell, actionIndex, -0.15)
+  const isThreat = target.typeId === PATHOGEN.id || target.infected
   kill(world, target, 'killed')
   world.stats.killed++
-  reward(world, cell, 2)
+  if (isThreat) {
+    rewardAction(world, cell, actionIndex, 3)
+    rewardNearby(world, target, 0.5, ally => ally.typeId !== PATHOGEN.id && !ally.infected
+      && definitionOf(world, ally).immunity === 'resistant')
+  } else {
+    rewardAction(world, cell, actionIndex, -2)
+  }
 }
 
-export function performAbilities(world: World, cell: Cell, d: CellDefinition, random: () => number): void {
+function releasePathogen(world: World, cell: Cell, random: () => number, spawn: (source: Cell, random: () => number) => boolean | null): void {
+  if (!cell.actions[3] || cell.cooldown > 0) return
+  const result = spawn(cell, random)
+  if (result === null) return
+  rewardAction(world, cell, 3, result ? 2 : -0.2)
+  if (result) cell.cooldown = LIMITS.infectionInterval
+}
+
+export function performAbilities(
+  world: World,
+  cell: Cell,
+  definition: CellDefinition,
+  random: () => number,
+  spawnInfection: (source: Cell, random: () => number) => boolean | null,
+): void {
+  if (definition.id === INFECTED) return releasePathogen(world, cell, random, spawnInfection)
   let index = 3
-  if (d.canProduce && cell.actions[index++]) produce(world, cell, d)
-  if (d.canTransfer && cell.actions[index++]) transfer(world, cell, d)
-  if (d.canSplit && cell.actions[index++]) split(world, cell, d, random)
-  if (d.canDifferentiate) {
-    const selected = d.differentiationTargets.find((_, offset) => cell.actions[index + offset])
-    index += d.differentiationTargets.length
-    if (selected) {
-      differentiate(world, cell, selected)
+  if (definition.canProduce) { if (cell.actions[index]) produce(world, cell, definition, index); index++ }
+  if (definition.canTransfer) { if (cell.actions[index]) transfer(world, cell, definition, index); index++ }
+  if (definition.canSplit) { if (cell.actions[index]) split(world, cell, definition, random, index); index++ }
+  if (definition.canDifferentiate) {
+    const selectedOffsets = definition.differentiationTargets
+      .map((_, offset) => cell.actions[index + offset] ? offset : -1).filter(offset => offset >= 0)
+    const selectedOffset = selectedOffsets.reduce((best, offset) =>
+      cell.outputs[index + offset] > cell.outputs[index + best] ? offset : best, selectedOffsets[0] ?? -1)
+    index += definition.differentiationTargets.length
+    if (selectedOffset >= 0) {
+      selectedOffsets.filter(offset => offset !== selectedOffset)
+        .forEach(offset => rewardAction(world, cell, index - definition.differentiationTargets.length + offset, -0.15))
+      if (definition.immunity === 'killer' && cell.actions[index]) rewardAction(world, cell, index, -0.15)
+      differentiate(world, cell, definition.differentiationTargets[selectedOffset], index - definition.differentiationTargets.length + selectedOffset)
       return
     }
   }
-  if (d.immunity === 'killer' && cell.actions[index]) clearThreat(world, cell, d)
+  if (definition.immunity === 'killer' && cell.actions[index]) clearTarget(world, cell, definition, index)
 }

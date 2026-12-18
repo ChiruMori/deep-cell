@@ -38,7 +38,7 @@ export function WorldCanvas({ world, revision, selected, onSelect }: Props) {
       context.stroke()
       context.setLineDash([])
       for (const cell of world.cells) {
-        const definition = cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === cell.typeId)
+        const definition = cell.infected ? world.infectedDefinition : cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === cell.typeId)
         if (!definition) continue
         const angle = Math.atan2(cell.vy, cell.vx)
         drawCell(context, cell.x, cell.y, definition.radius, cell.infected ? '#ef788e' : definition.color, definition.style, angle, cell.id === selected)
@@ -52,7 +52,7 @@ export function WorldCanvas({ world, revision, selected, onSelect }: Props) {
     const x = (event.clientX - rect.left) / rect.width * LIMITS.width
     const y = (event.clientY - rect.top) / rect.height * LIMITS.height
     const cell = [...world.cells].reverse().find(candidate => {
-      const definition = candidate.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === candidate.typeId)
+      const definition = candidate.infected ? world.infectedDefinition : candidate.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === candidate.typeId)
       return definition && Math.hypot(candidate.x - x, candidate.y - y) < definition.radius * 1.8
     })
     if (cell) onSelect(cell)

@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import { CELL_STYLES, TRAINING_BATCH_SIZES, type CellDefinition, type CellStyle, type TrainingBatchSize } from './types'
+import { CELL_STYLES, INFECTED, TRAINING_BATCH_SIZES, type CellDefinition, type CellStyle, type TrainingBatchSize } from './types'
 
 export const LIMITS = {
   types: 6, neurons: 128, population: 240, initialCells: 12,
   initialPathogens: 14, batch: 512, dt: 0.05, tickMs: 50, decisionInterval: 0.5,
   pathogenInterval: 9, infectionInterval: 7, width: 1000, height: 720,
+  broadcastRadius: 160, broadcastCount: 3, lineageCredit: 0.25, rewardLimit: 10,
 } as const
 
 const numberIn = (min: number, max: number) => z.number().finite().min(min).max(max)
@@ -22,14 +23,18 @@ export const definitionSchema = z.object({
 })
 export const pathogenSettingsSchema = definitionSchema.pick({
   name: true, color: true, style: true, radius: true, vision: true,
-  visionDirections: true, speedMin: true, speedMax: true,
+  visionDirections: true, speedMin: true, speedMax: true, lifespan: true,
+})
+export const infectedSettingsSchema = definitionSchema.pick({
+  name: true, color: true, style: true, radius: true, vision: true,
+  visionDirections: true, speedMin: true, speedMax: true, lifespan: true,
 })
 
 export function createDefinition(id: string = crypto.randomUUID()): CellDefinition {
   return {
     id, name: '新生细胞', color: '#b7ee74', style: 'orbit', radius: 8, vision: 110,
     visionDirections: 8, speedMin: 5, speedMax: 25, lifespan: 110,
-    nutrientInitial: 70, nutrientCapacity: 120, nutrientRate: 0.7,
+    nutrientInitial: 70, nutrientCapacity: 120, nutrientRate: 1,
     productionRate: 3, transferRate: 18, splitCost: 24, cooldown: 6,
     canProduce: false, canTransfer: true, canSplit: true, canDifferentiate: false,
     differentiationTargets: [], immunity: 'susceptible', hiddenLayers: [12, 8],
@@ -39,7 +44,12 @@ export function createDefinition(id: string = crypto.randomUUID()): CellDefiniti
 export const PATHOGEN: CellDefinition = {
   ...createDefinition('pathogen'), name: '病原体', color: '#ee9bb4', style: 'petal',
   radius: 7, speedMin: 8, speedMax: 30, vision: 160, hiddenLayers: [12, 8],
-  canTransfer: false, canSplit: false, lifespan: 600, immunity: 'resistant',
+  canTransfer: false, canSplit: false, lifespan: 120, immunity: 'resistant', nutrientRate: 0,
+}
+
+export const INFECTED_DEFINITION: CellDefinition = {
+  ...PATHOGEN, id: INFECTED, name: '感染宿主', color: '#ef788e', style: 'spore',
+  lifespan: 100, canSplit: true, immunity: 'resistant',
 }
 
 export function defaultDefinitions(): CellDefinition[] {
@@ -58,12 +68,17 @@ export function inputNames(definition: CellDefinition): string[] {
 }
 
 export function outputNames(definition: CellDefinition): string[] {
+  if (definition.id === INFECTED) return ['横向移动', '纵向移动', '加速', '释放病原体']
   return ['横向移动', '纵向移动', '加速',
     ...(definition.canProduce ? ['生产'] : []), ...(definition.canTransfer ? ['传递'] : []),
     ...(definition.canSplit ? ['分裂'] : []),
     ...(definition.canDifferentiate ? definition.differentiationTargets.map(id => `分化·${id}`) : []),
     ...(definition.immunity === 'killer' ? ['清除'] : []),
   ]
+}
+
+export function strategyId(cell: { typeId: string; infected: boolean }): string {
+  return cell.infected ? INFECTED : cell.typeId
 }
 
 export function networkShape(definition: CellDefinition): number[] {
@@ -85,12 +100,24 @@ export function pathogenDefinitionErrors(definition: CellDefinition): string[] {
   return errors
 }
 
+export function infectedDefinitionErrors(definition: CellDefinition): string[] {
+  const errors: string[] = []
+  if (!infectedSettingsSchema.safeParse(definition).success) errors.push('感染宿主参数超出允许范围')
+  if (definition.speedMin > definition.speedMax) errors.push('感染宿主最低速度不能超过最高速度')
+  return errors
+}
+
+export function normalizeInfectedDefinition(settings: CellDefinition): CellDefinition {
+  const allowed = infectedSettingsSchema.parse(settings)
+  return { ...INFECTED_DEFINITION, ...allowed, id: INFECTED }
+}
+
 export function definitionErrors(definitions: CellDefinition[]): string[] {
   if (!definitions.length || definitions.length > LIMITS.types) return ['请创建 1 至 6 类有效细胞']
   const errors: string[] = []
   const ids = definitions.map(item => item.id)
   const names = definitions.map(item => item.name.trim())
-  if (new Set(ids).size !== ids.length || ids.includes(PATHOGEN.id)) errors.push('细胞标识重复或使用了保留标识')
+  if (new Set(ids).size !== ids.length || ids.includes(PATHOGEN.id) || ids.includes(INFECTED)) errors.push('细胞标识重复或使用了保留标识')
   if (new Set(names).size !== names.length) errors.push('细胞名称不能重复')
   if (new Set(definitions.map(item => item.style)).size !== definitions.length) errors.push('每类细胞必须使用不同贴图')
   for (const d of definitions) {

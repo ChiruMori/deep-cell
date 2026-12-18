@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, Bug, CirclePause, CirclePlay, Download, Dna, Gauge, Leaf, RotateCcw, Shield, Upload, Waves } from 'lucide-react'
-import { defaultDefinitions, definitionErrors, LIMITS, PATHOGEN, pathogenDefinitionErrors } from './game/definitions'
+import { defaultDefinitions, definitionErrors, infectedDefinitionErrors, INFECTED_DEFINITION, LIMITS, PATHOGEN, pathogenDefinitionErrors } from './game/definitions'
 import { exportExperiment, importExperiment } from './game/archive'
 import { Trainer } from './game/trainer'
 import { createWorld, stepWorld } from './game/world'
@@ -23,6 +23,7 @@ function makeTrainer(onUpdate: () => void) {
 function App() {
   const [definitions, setDefinitions] = useState(defaultDefinitions)
   const [pathogenDefinition, setPathogenDefinition] = useState(() => structuredClone(PATHOGEN))
+  const [infectedDefinition, setInfectedDefinition] = useState(() => structuredClone(INFECTED_DEFINITION))
   const [activeType, setActiveType] = useState('stem')
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
   const [trainingBatchSize, setTrainingBatchSize] = useState<TrainingBatchSize>(LIMITS.batch)
@@ -35,7 +36,7 @@ function App() {
   const trainer = useRef<Trainer | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const selected = useMemo(() => world?.cells.find(cell => cell.id === selectedId) ?? null, [world, selectedId])
-  const errors = useMemo(() => [...definitionErrors(definitions), ...pathogenDefinitionErrors(pathogenDefinition)], [definitions, pathogenDefinition])
+  const errors = useMemo(() => [...definitionErrors(definitions), ...pathogenDefinitionErrors(pathogenDefinition), ...infectedDefinitionErrors(infectedDefinition)], [definitions, pathogenDefinition, infectedDefinition])
 
   useEffect(() => () => trainer.current?.dispose(), [])
 
@@ -51,7 +52,7 @@ function App() {
 
   function start() {
     trainer.current?.dispose()
-    const next = createWorld(definitions, difficulty, undefined, Math.random, pathogenDefinition, trainingBatchSize)
+    const next = createWorld(definitions, difficulty, undefined, Math.random, pathogenDefinition, trainingBatchSize, infectedDefinition)
     trainer.current = makeTrainer(() => setRevision(value => value + 1))
     setWorld(next)
     setSelectedId(null)
@@ -91,9 +92,10 @@ function App() {
       const experiment = importExperiment(new Uint8Array(await file.arrayBuffer()))
       trainer.current?.dispose()
       const next = createWorld(experiment.definitions, experiment.difficulty, experiment.models, Math.random,
-        experiment.pathogenDefinition, experiment.trainingBatchSize)
+        experiment.pathogenDefinition, experiment.trainingBatchSize, experiment.infectedDefinition)
       setDefinitions(experiment.definitions)
       setPathogenDefinition(experiment.pathogenDefinition)
+      setInfectedDefinition(experiment.infectedDefinition)
       setActiveType(experiment.definitions[0].id)
       setDifficulty(experiment.difficulty)
       setTrainingBatchSize(experiment.trainingBatchSize)
@@ -126,7 +128,7 @@ function App() {
       {notice && <div className="notice-line" role="status">{notice}</div>}
 
       <section className="workspace-grid" aria-label="细胞实验工作区">
-        <Designer definitions={definitions} pathogenDefinition={pathogenDefinition} activeId={activeType} setActiveId={setActiveType} onChange={setDefinitions} onPathogenChange={setPathogenDefinition} disabled={Boolean(world)} />
+        <Designer definitions={definitions} pathogenDefinition={pathogenDefinition} infectedDefinition={infectedDefinition} activeId={activeType} setActiveId={setActiveType} onChange={setDefinitions} onPathogenChange={setPathogenDefinition} onInfectedChange={setInfectedDefinition} disabled={Boolean(world)} />
 
         <section className="center-workspace"><div className="world-heading"><div><span className="eyebrow">模拟空间 · 1000 × 720</span><h2>{world ? `生态系统 · 第 ${world.round} 轮` : '等待生命注入'}</h2></div><span className={`world-state ${running ? 'is-live' : ''}`}><i />{running ? '模拟中' : world ? '已暂停' : '待启动'}</span></div><div className="world-frame"><WorldCanvas world={world} revision={revision} selected={selectedId} onSelect={(cell: Cell) => setSelectedId(cell.id)} />{!world && <div className="world-placeholder"><div className="placeholder-ring"><Waves size={25} /></div><strong>一切生命，始于一个念头。</strong><span>完成左侧基因设计，然后启动你的实验。</span><div className="zone-legend"><i />无菌萌生区 <i className="pathogen-legend" />病原体活动区</div></div>}<div className="canvas-scale"><span>0</span><i /><span>1000 px</span></div><div className="canvas-coordinate">{world ? `T+ ${world.time.toFixed(1)}s` : '待机 · 00:00'}</div></div>
           <div className="world-stats"><Stat icon={<Leaf size={16} />} label="存活细胞" value={playerCells.length.toString().padStart(2, '0')} detail={`累计诞生 ${world?.stats.born ?? 0}`} tone="green" /><Stat icon={<Bug size={15} />} label="病原体" value={pathogens.toString().padStart(2, '0')} detail={difficultyInfo[difficulty].name + '难度'} tone="rose" /><Stat icon={<Shield size={15} />} label="成功清除" value={(world?.stats.killed ?? 0).toString().padStart(2, '0')} detail="免疫防御" tone="blue" /><Stat icon={<Activity size={15} />} label="训练样本" value={world?.training ? '训练中' : `${sampleCount} / ${world?.trainingBatchSize ?? trainingBatchSize}`} detail={world?.training ? '模拟继续运行' : '达到批次后训练'} tone="gold" /></div>

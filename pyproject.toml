@@ -1,7 +1,0 @@
-[project]
-name = "deep-cell"
-version = "0.1.0"
-description = "细胞实验室的 Speckit 辅助脚本环境"
-readme = "README.md"
-requires-python = ">=3.12"
-dependencies = ["pyyaml>=6.0"]

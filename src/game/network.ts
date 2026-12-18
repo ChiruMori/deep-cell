@@ -28,8 +28,9 @@ export function forward(model: Network, inputs: number[]): number[][] {
 function gradients(model: Network, sample: Sample): { layers: DenseLayer[]; loss: number } {
   const activations = forward(model, sample.inputs)
   const outputs = activations[activations.length - 1]
-  const reward = Math.max(-4, Math.min(4, sample.reward))
-  let delta = outputs.map((p, i) => (p - sample.actions[i]) * reward / outputs.length)
+  const rewards = outputs.map((_, index) => Math.max(-4, Math.min(4,
+    sample.reward + (sample.actionRewards?.[index] ?? 0))))
+  let delta = outputs.map((p, i) => (p - sample.actions[i]) * rewards[i] / outputs.length)
   const layers: DenseLayer[] = Array(model.layers.length)
   for (let layer = model.layers.length - 1; layer >= 0; layer--) {
     layers[layer] = { weights: delta.map(d => activations[layer].map(a => d * a)), biases: [...delta] }
@@ -40,8 +41,8 @@ function gradients(model: Network, sample: Sample): { layers: DenseLayer[]; loss
       })
     }
   }
-  const loss = -reward * outputs.reduce((sum, p, i) =>
-    sum + Math.log(Math.max(1e-7, sample.actions[i] ? p : 1 - p)), 0) / outputs.length
+  const loss = -outputs.reduce((sum, p, i) =>
+    sum + rewards[i] * Math.log(Math.max(1e-7, sample.actions[i] ? p : 1 - p)), 0) / outputs.length
   return { layers, loss }
 }
 

@@ -1,18 +1,18 @@
 import { NetworkDiagram } from './NetworkDiagram'
-import { inputNames, outputNames, PATHOGEN } from '../game/definitions'
+import { inputNames, outputNames, PATHOGEN, strategyId } from '../game/definitions'
 import type { Cell, World } from '../game/types'
 
 export function Inspector({ world, cell }: { world: World | null; cell: Cell | null }) {
   if (!world || !cell) return <section className="right-panel panel-scroll"><header className="panel-title"><div><span className="eyebrow">细胞观察站</span><h2>个体检查器</h2></div></header><div className="empty-inspector"><div className="empty-orbit">◎</div><strong>选择一个细胞</strong><span>在画布上点击任意个体<br />检查状态、输入与神经网络</span><div className="inspect-hint"><span>Ⅰ</span><p>生命周期与养料<br /><span>实时观察个体状态</span></p></div><div className="inspect-hint"><span>Ⅱ</span><p>策略网络与权重<br /><span>查看全连接决策结构</span></p></div><div className="inspect-hint"><span>Ⅲ</span><p>训练世代与损失<br /><span>追踪策略学习轨迹</span></p></div></div></section>
-  const definition = cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(item => item.id === cell.typeId)!
-  const model = world.models[cell.typeId]
+  const definition = cell.infected ? world.infectedDefinition : cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(item => item.id === cell.typeId)!
+  const model = world.models[strategyId(cell)]
   const inputs = inputNames(definition)
   const outputs = outputNames(definition)
   const history = model.history.filter(point => point.loss !== null)
   return <section className="right-panel panel-scroll"><header className="panel-title"><div><span className="eyebrow">个体检查器 · #{cell.id.toString().padStart(4, '0')}</span><h2>细胞状态</h2></div><span className="live-dot" /></header>
     <div className="inspector-cell"><span className="large-cell" style={{ color: cell.infected ? '#ed8290' : definition.color }}>✳</span><div><strong>{definition.name}{cell.infected ? ' · 已感染' : ''}</strong><small>{cell.typeId === PATHOGEN.id ? '外源病原体 · 不受寿命限制' : `存活 ${cell.age.toFixed(0)} 秒`}</small></div></div>
-    <div className="meter-block"><div><span>剩余寿命</span><strong>{cell.typeId === PATHOGEN.id ? '∞' : `${Math.max(0, cell.life).toFixed(0)}s`}</strong></div><div className="meter-track"><i style={{ width: `${cell.typeId === PATHOGEN.id ? 100 : Math.max(0, cell.life / definition.lifespan * 100)}%`, background: definition.color }} /></div></div>
-    {cell.typeId !== PATHOGEN.id && <div className="meter-block"><div><span>养料储备</span><strong>{cell.nutrient.toFixed(0)} <small>/ {definition.nutrientCapacity}</small></strong></div><div className="meter-track"><i style={{ width: `${Math.max(0, cell.nutrient / definition.nutrientCapacity * 100)}%`, background: '#c6a76f' }} /></div></div>}
+    <div className="meter-block"><div><span>剩余寿命</span><strong>{`${Math.max(0, cell.life).toFixed(0)}s`}</strong></div><div className="meter-track"><i style={{ width: `${Math.max(0, cell.life / definition.lifespan * 100)}%`, background: definition.color }} /></div></div>
+    {cell.typeId !== PATHOGEN.id && !cell.infected && <div className="meter-block"><div><span>养料储备</span><strong>{cell.nutrient.toFixed(0)} <small>/ {definition.nutrientCapacity}</small></strong></div><div className="meter-track"><i style={{ width: `${Math.max(0, cell.nutrient / definition.nutrientCapacity * 100)}%`, background: '#c6a76f' }} /></div></div>}
     <div className="mini-grid"><Metric label="生命" value={cell.life.toFixed(0)} /><Metric label="养料" value={cell.typeId === PATHOGEN.id ? '—' : cell.nutrient.toFixed(0)} /><Metric label="感知" value={`${cell.inputs.length || inputs.length} 路`} /><Metric label="训练代" value={`第 ${model.generation} 代`} /></div>
     <div className="section-caption">感知输入 <span>INPUT · {inputs.length}</span></div><div className="signal-list">{inputs.map((name, index) => <div key={name}><span>{name}</span><div><i style={{ width: `${Math.max(3, Math.abs(cell.inputs[index] ?? 0) * 100)}%` }} /></div><b>{(cell.inputs[index] ?? 0).toFixed(2)}</b></div>)}</div>
     <div className="section-caption">当前输出 <span>OUTPUT · {outputs.length}</span></div><div className="output-pills">{outputs.map((name, index) => <span key={name} className={cell.actions[index] ? 'active-output' : ''}>{name}<b>{cell.actions[index] ? '开' : '待机'}</b></span>)}</div>
@@ -27,7 +27,17 @@ function Metric({ label, value }: { label: string; value: string }) { return <di
 function LossChart({ points }: { points: number[] }) {
   const values = points.slice(-100)
   if (!values.length) return <div className="chart-empty">等待完成首轮训练</div>
-  const max = Math.max(...values.map(Math.abs), 0.01)
-  const coords = values.map((loss, index) => `${index / Math.max(1, values.length - 1) * 300},${44 - (loss + max) / (2 * max) * 38}`).join(' ')
-  return <svg className="loss-chart" viewBox="0 0 300 50" role="img" aria-label={`最近 ${values.length} 代训练损失曲线`}><defs><linearGradient id="loss-gradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#95c6a3" stopOpacity=".2" /><stop offset="1" stopColor="#95c6a3" stopOpacity="0" /></linearGradient></defs><path d={`M 0 48 L ${coords} L 300 48 Z`} fill="url(#loss-gradient)"/><polyline points={coords} fill="none" stroke="#96cba4" strokeWidth="1.7" vectorEffect="non-scaling-stroke" /></svg>
+  const min = Math.min(0, ...values)
+  const max = Math.max(0.01, ...values)
+  const y = (value: number) => 8 + (max - value) / (max - min || 1) * 52
+  const coords = values.map((loss, index) => `${36 + index / Math.max(1, values.length - 1) * 258},${y(loss)}`).join(' ')
+  return <svg className="loss-chart" viewBox="0 0 300 72" role="img" aria-label={`最近 ${values.length} 代训练损失曲线，纵轴为损失值`}>
+    {[0, 0.5, 1].map((ratio, index) => {
+      const value = max - ratio * (max - min)
+      const lineY = 8 + ratio * 52
+      return <g key={index}><line x1="34" x2="298" y1={lineY} y2={lineY} stroke="rgba(190,210,200,.12)" /><text x="30" y={lineY + 3} textAnchor="end" fill="#8a9b9c" fontSize="8">{value.toFixed(2)}</text></g>
+    })}
+    <polyline points={coords} fill="none" stroke="#96cba4" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />
+    <text x="4" y="38" fill="#8a9b9c" fontSize="8" transform="rotate(-90 4 38)">损失</text>
+  </svg>
 }

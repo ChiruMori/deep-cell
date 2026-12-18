@@ -25,8 +25,8 @@
 ## 技术约束
 
 - Codex 是主要 AI 开发工具，开发沟通和新增研发文档默认使用中文。
-- 当前前端使用 React、TypeScript、PixiJS 与 Vite，后端使用 Python、FastAPI、PyTorch 与 Ray。
-- Python 虚拟环境使用 uv 管理，当前依赖清单为 `requirements.txt`。不得假设仓库已配置 `uv sync` 所需的项目元数据。
+- 当前实验室使用 React、TypeScript、Canvas 2D、Web Worker 与 Vite，在浏览器中完成模拟和训练。
+- 项目开发工具统一使用 Node.js 与 pnpm，不为少量辅助脚本额外引入 Python 环境。
 
 ## 工作流程
 

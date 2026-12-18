@@ -30,7 +30,7 @@
 
 - Codex 是项目主要 AI 开发工具，开发沟通与新增研发文档默认使用中文。
 - 游戏运行端使用 React、TypeScript、Canvas 2D、Web Worker 与 Vite，不连接服务端。
-- Speckit 文档辅助脚本使用 Python，虚拟环境通过 uv 管理，依赖声明在 `pyproject.toml`。
+- 项目与 Speckit 辅助脚本使用 Node.js 工具链，不为少量脚本单独引入 Python 环境。
 - 不得让单元测试依赖数据库、Docker、真实请求或需要预先启动的服务。使用 mock 或模拟隔离外部边界。
 
 ## 研发流程
