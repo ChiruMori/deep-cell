@@ -1,79 +1,82 @@
-import { z } from 'zod'
+﻿import { z } from 'zod'
 import { CELL_STYLES, INFECTED, TRAINING_BATCH_SIZES, type CellDefinition, type CellStyle, type TrainingBatchSize } from './types'
 
 export const LIMITS = {
-  types: 6, neurons: 128, population: 240, initialCells: 12,
-  initialPathogens: 14, batch: 512, dt: 0.05, tickMs: 50, decisionInterval: 0.5,
-  pathogenInterval: 9, infectionInterval: 7, width: 1000, height: 720,
-  broadcastRadius: 160, broadcastCount: 3, lineageCredit: 0.25, rewardLimit: 10,
+  types: 6, neurons: 128, population: 240, initialCells: 10,
+  initialPathogens: 12, batch: 512, dt: 0.05, tickMs: 50, decisionInterval: 0.5,
+  pathogenInterval: 9, infectionInterval: 7, hostSpawnInterval: 7, width: 1000, height: 720,
+  broadcastRadius: 160, broadcastCount: 3, rewardLimit: 10, nutrientRadius: 4,
+  nutrientLife: 240, antibodyRadius: 2, antibodyLife: 8, antibodyLock: 3, antibodyCooldown: 3,
 } as const
 
 const numberIn = (min: number, max: number) => z.number().finite().min(min).max(max)
 export const definitionSchema = z.object({
   id: z.string().min(1).max(60), name: z.string().trim().min(1).max(20),
   color: z.string().regex(/^#[0-9a-f]{6}$/i), style: z.enum(CELL_STYLES),
-  radius: numberIn(4, 18), vision: numberIn(30, 240),
-  visionDirections: numberIn(4, 24).int(), speedMin: numberIn(0, 60), speedMax: numberIn(0, 90),
-  lifespan: numberIn(10, 600), nutrientInitial: numberIn(1, 200), nutrientCapacity: numberIn(10, 300),
-  nutrientRate: numberIn(-10, 10), productionRate: numberIn(0, 15), transferRate: numberIn(1, 40),
-  splitCost: numberIn(5, 100), cooldown: numberIn(1, 30),
-  canProduce: z.boolean(), canTransfer: z.boolean(), canSplit: z.boolean(), canDifferentiate: z.boolean(),
-  differentiationTargets: z.array(z.string()).max(6), immunity: z.enum(['susceptible', 'resistant', 'killer']),
-  hiddenLayers: z.array(numberIn(1, 32).int()).min(1).max(4),
+  radius: numberIn(4, 18), vision: numberIn(30, 240), visionDirections: numberIn(3, 24).int(),
+  speedMin: numberIn(0, 60), speedMax: numberIn(0, 90), lifespan: numberIn(10, 600),
+  nutrientInitial: numberIn(1, 200), nutrientCapacity: numberIn(10, 300), nutrientRate: numberIn(0, 20),
+  productionRate: numberIn(1, 20), splitCost: numberIn(5, 100), cooldown: numberIn(1, 30),
+  killCost: numberIn(1, 30), antibodyCost: numberIn(1, 30), antibodyLifespan: numberIn(1, 30),
+  canProduce: z.boolean(), canKill: z.boolean(), canAntibody: z.boolean(), canCarry: z.boolean(), canSplit: z.boolean(),
+  immunity: z.enum(['susceptible', 'resistant']), hiddenLayers: z.array(numberIn(1, 32).int()).min(1).max(4),
 })
 export const pathogenSettingsSchema = definitionSchema.pick({
   name: true, color: true, style: true, radius: true, vision: true,
   visionDirections: true, speedMin: true, speedMax: true, lifespan: true,
 })
-export const infectedSettingsSchema = definitionSchema.pick({
-  name: true, color: true, style: true, radius: true, vision: true,
-  visionDirections: true, speedMin: true, speedMax: true, lifespan: true,
-})
+export const infectedSettingsSchema = pathogenSettingsSchema
 
 export function createDefinition(id: string = crypto.randomUUID()): CellDefinition {
   return {
     id, name: '新生细胞', color: '#b7ee74', style: 'orbit', radius: 8, vision: 110,
     visionDirections: 8, speedMin: 5, speedMax: 25, lifespan: 110,
     nutrientInitial: 70, nutrientCapacity: 120, nutrientRate: 1,
-    productionRate: 3, transferRate: 18, splitCost: 24, cooldown: 6,
-    canProduce: false, canTransfer: true, canSplit: true, canDifferentiate: false,
-    differentiationTargets: [], immunity: 'susceptible', hiddenLayers: [12, 8],
+    productionRate: 1, splitCost: 40, cooldown: 6, killCost: 5, antibodyCost: 4, antibodyLifespan: 8,
+    canProduce: false, canKill: false, canAntibody: false, canCarry: false, canSplit: true,
+    immunity: 'susceptible', hiddenLayers: [12, 8],
   }
 }
 
 export const PATHOGEN: CellDefinition = {
-  ...createDefinition('pathogen'), name: '病原体', color: '#ee9bb4', style: 'petal',
-  radius: 7, speedMin: 8, speedMax: 30, vision: 160, hiddenLayers: [12, 8],
-  canTransfer: false, canSplit: false, lifespan: 120, immunity: 'resistant', nutrientRate: 0,
+  ...createDefinition('pathogen'), name: '病菌', color: '#ff3b30', style: 'pathogen',
+  radius: 7, speedMin: 12, speedMax: 34, vision: 160, hiddenLayers: [12, 8],
+  canProduce: false, canKill: false, canAntibody: false, canCarry: false, canSplit: false,
+  lifespan: 120, nutrientInitial: 35, nutrientCapacity: 80, nutrientRate: 3, immunity: 'resistant',
 }
 
 export const INFECTED_DEFINITION: CellDefinition = {
-  ...PATHOGEN, id: INFECTED, name: '感染宿主', color: '#ef788e', style: 'spore',
-  lifespan: 100, canSplit: true, immunity: 'resistant',
+  ...PATHOGEN, id: INFECTED, name: '宿主', color: '#ef788e', style: 'spore',
+  lifespan: 100, speedMin: 6, speedMax: 24, nutrientInitial: 45, nutrientCapacity: 90, nutrientRate: 2.5,
 }
 
 export function defaultDefinitions(): CellDefinition[] {
   return [
-    { ...createDefinition('stem'), name: '原初干细胞', canDifferentiate: true, differentiationTargets: ['producer', 'guardian'] },
-    { ...createDefinition('producer'), name: '光合生产者', color: '#71d9bf', style: 'lattice',
-      nutrientRate: -1.5, canProduce: true, speedMax: 14, speedMin: 2, canSplit: false },
-    { ...createDefinition('guardian'), name: '免疫守卫', color: '#a7b2fb', style: 'petal',
-      immunity: 'killer', speedMax: 35, canSplit: false, canTransfer: false },
+    { ...createDefinition('producer'), name: '生产者', color: '#71d9bf', style: 'pentagon',
+      lifespan: 180, speedMin: 2, speedMax: 12, nutrientInitial: 100, nutrientCapacity: 150,
+      nutrientRate: 0, productionRate: 2, canProduce: true, canSplit: true, visionDirections: 6, hiddenLayers: [8, 6] },
+    { ...createDefinition('immune-t'), name: '免疫T', color: '#f08d78', style: 'hexagon',
+      speedMin: 8, speedMax: 36, nutrientRate: 1.7, canKill: true, immunity: 'resistant', killCost: 6, canSplit: true },
+    { ...createDefinition('immune-b'), name: '免疫B', color: '#a7b2fb', style: 'heptagon',
+      speedMin: 7, speedMax: 30, nutrientRate: 1.4, canAntibody: true, immunity: 'resistant', antibodyCost: 5, canSplit: true },
+    { ...createDefinition('transporter'), name: '运输者', color: '#f1c36d', style: 'octagon',
+      lifespan: 80, speedMin: 10, speedMax: 42, nutrientInitial: 90, nutrientCapacity: 130,
+      nutrientRate: 0.5, canCarry: true, canSplit: false, visionDirections: 8 },
   ]
 }
 
 export function inputNames(definition: CellDefinition): string[] {
-  return ['剩余生命', '养料比例', '横向速度', '纵向速度', '感染邻居',
+  return ['剩余生命', '养料比例', '横向速度', '纵向速度', '携带养料',
     ...Array.from({ length: definition.visionDirections }, (_, i) => `感知 ${i + 1}`)]
 }
 
 export function outputNames(definition: CellDefinition): string[] {
-  if (definition.id === INFECTED) return ['横向移动', '纵向移动', '加速', '释放病原体']
-  return ['横向移动', '纵向移动', '加速',
-    ...(definition.canProduce ? ['生产'] : []), ...(definition.canTransfer ? ['传递'] : []),
-    ...(definition.canSplit ? ['分裂'] : []),
-    ...(definition.canDifferentiate ? definition.differentiationTargets.map(id => `分化·${id}`) : []),
-    ...(definition.immunity === 'killer' ? ['清除'] : []),
+  if (definition.id === PATHOGEN.id) return ['横向移动', '纵向移动', '感染']
+  if (definition.id === INFECTED) return ['横向移动', '纵向移动', '释放病菌']
+  return ['横向移动', '纵向移动',
+    ...(definition.canProduce ? ['生产养料'] : []), ...(definition.canCarry ? ['运输养料'] : []),
+    ...(definition.canSplit ? ['分裂'] : []), ...(definition.canKill ? ['清理'] : []),
+    ...(definition.canAntibody ? ['释放抗体'] : []),
   ]
 }
 
@@ -90,7 +93,7 @@ export function nextCellStyle(definitions: CellDefinition[]): CellStyle {
 }
 
 export function isTrainingBatchSize(value: number): value is TrainingBatchSize {
-  return TRAINING_BATCH_SIZES.some(size => size === value)
+  return value === 0 || TRAINING_BATCH_SIZES.some(size => size === value)
 }
 
 export function pathogenDefinitionErrors(definition: CellDefinition): string[] {
@@ -102,8 +105,8 @@ export function pathogenDefinitionErrors(definition: CellDefinition): string[] {
 
 export function infectedDefinitionErrors(definition: CellDefinition): string[] {
   const errors: string[] = []
-  if (!infectedSettingsSchema.safeParse(definition).success) errors.push('感染宿主参数超出允许范围')
-  if (definition.speedMin > definition.speedMax) errors.push('感染宿主最低速度不能超过最高速度')
+  if (!infectedSettingsSchema.safeParse(definition).success) errors.push('宿主基础参数超出允许范围')
+  if (definition.speedMin > definition.speedMax) errors.push('宿主最低速度不能超过最高速度')
   return errors
 }
 
@@ -125,8 +128,6 @@ export function definitionErrors(definitions: CellDefinition[]): string[] {
     if (d.speedMin > d.speedMax) errors.push(`${d.name} 的最低速度不能超过最高速度`)
     if (d.nutrientInitial > d.nutrientCapacity) errors.push(`${d.name} 的初始养料超过容量`)
     if (networkShape(d).reduce((a, b) => a + b, 0) > LIMITS.neurons) errors.push(`${d.name} 超过 128 个神经元预算`)
-    if (d.differentiationTargets.some(id => !ids.includes(id) || id === d.id)) errors.push(`${d.name} 包含无效分化目标`)
-    if (d.canDifferentiate && !d.differentiationTargets.length) errors.push(`${d.name} 需要至少一个分化目标`)
   }
   return errors
 }

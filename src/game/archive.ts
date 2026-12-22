@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { z } from 'zod'
 import { definitionErrors, definitionSchema, INFECTED_DEFINITION, infectedSettingsSchema, isTrainingBatchSize, LIMITS, networkShape, PATHOGEN, pathogenSettingsSchema } from './definitions'
 import { INFECTED } from './types'
-import { createNetwork } from './network'
+import { createNetwork, MAX_TRAINING_HISTORY } from './network'
 import type { Experiment, Network, TrainingBatchSize, World } from './types'
 
 const finite = z.number().finite()
@@ -10,7 +10,7 @@ export const networkSchema = z.object({
   shape: z.array(z.number().int().min(1).max(128)).min(3).max(6),
   layers: z.array(z.object({ weights: z.array(z.array(finite).max(128)).max(128), biases: z.array(finite).max(128) })).max(5),
   generation: z.number().int().nonnegative().max(1e9),
-  history: z.array(z.object({ generation: z.number().int().nonnegative(), loss: finite.nullable(), samples: z.number().int().nonnegative() })).max(100),
+  history: z.array(z.object({ generation: z.number().int().nonnegative(), loss: finite.nullable(), samples: z.number().int().nonnegative() })).max(MAX_TRAINING_HISTORY),
 })
 
 const manifestSchema = z.object({
@@ -63,7 +63,6 @@ export function importExperiment(bytes: Uint8Array): Experiment {
     if (!modelMatches(model, networkShape(d))) throw new Error(`${d.name} 的网络形状不匹配`)
     models[d.id] = model
   }
-  if (new Set(Object.values(models).map(model => model.generation)).size !== 1) throw new Error('模型代数不一致')
   const infectedContent = files[`weights/${manifest.definitions.length + 1}.json`]
   if (infectedContent) {
     const model = networkSchema.parse(JSON.parse(strFromU8(infectedContent)))
@@ -74,6 +73,5 @@ export function importExperiment(bytes: Uint8Array): Experiment {
     const generation = Math.min(...Object.values(models).map(model => model.generation))
     models[INFECTED].generation = generation
   }
-  if (new Set(Object.values(models).map(model => model.generation)).size !== 1) throw new Error('模型代数不一致')
   return { ...manifest, infectedDefinition, pathogenDefinition, trainingBatchSize, models }
 }

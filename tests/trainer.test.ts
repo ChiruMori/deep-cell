@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createDefinition, LIMITS, PATHOGEN } from '../src/game/definitions'
+import { createDefinition, PATHOGEN, strategyId } from '../src/game/definitions'
 import { Trainer, type TrainingWorker } from '../src/game/trainer'
 import { createWorld } from '../src/game/world'
 import { stepWorld } from '../src/game/world'
 import { reward } from '../src/game/mechanics'
 import { INFECTED } from '../src/game/types'
+import { MAX_TRAINING_HISTORY } from '../src/game/network'
 import type { Network, Sample, World } from '../src/game/types'
 
 function makeWorker() {
@@ -17,9 +18,12 @@ function makeWorker() {
   return worker
 }
 
-function fillBatch(world: World): Sample[] {
-  const sample = { typeId: 'cell', inputs: [0], actions: [1], reward: 1 }
-  world.samples = Array.from({ length: LIMITS.batch }, () => sample)
+function fillBatch(world: World, batchSize = world.trainingBatchSize): Sample[] {
+  const roles = [...new Set(world.cells.filter(cell => cell.life > 0).map(strategyId))]
+  const quota = Math.max(16, Math.ceil(batchSize / roles.length))
+  world.samples = roles.flatMap(typeId => Array.from({ length: quota }, () => ({
+    typeId, inputs: [0], actions: [1], reward: 1,
+  })))
   return world.samples
 }
 
@@ -39,17 +43,19 @@ describe('后台训练协调', () => {
     expect(world.training).toBe(true)
     expect(world.samples).toEqual([])
     expect(worker.postMessage).toHaveBeenCalledTimes(1)
-    expect(worker.postMessage).toHaveBeenCalledWith({ models: oldModels, samples })
+    const submitted = worker.postMessage.mock.calls[0][0] as { samples: Sample[] }
+    expect(submitted.samples).toEqual(samples)
+    const trainedRoles = new Set(samples.map(sample => sample.typeId))
 
     const models = Object.fromEntries(Object.entries(oldModels).map(([id, model]) => [id, {
-      ...model, generation: model.generation + 1,
+      ...model, generation: model.generation + Number(trainedRoles.has(id)),
     }])) as Record<string, Network>
     worker.onmessage?.({ data: { models } } as MessageEvent)
 
     expect(world.training).toBe(false)
     expect(world.models).toBe(models)
     expect(world.models[PATHOGEN.id].generation).toBe(1)
-    expect(world.models[INFECTED].generation).toBe(1)
+    expect(world.models[INFECTED].generation).toBe(0)
     expect(worker.terminate).toHaveBeenCalledOnce()
     expect(notify).toHaveBeenCalledTimes(2)
   })
@@ -65,9 +71,59 @@ describe('后台训练协调', () => {
     worker.onerror?.({} as ErrorEvent)
 
     expect(world.training).toBe(false)
-    expect(world.samples).toBe(samples)
+    expect(world.samples).toEqual(samples)
     expect(world.models).toBe(originalModels)
     expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('loss 历史达到 1000 代时仍能通过模型校验并完成训练', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    fillBatch(world)
+    const trainedRoles = new Set(world.samples.map(sample => sample.typeId))
+    Object.values(world.models).forEach(model => {
+      model.history = Array.from({ length: MAX_TRAINING_HISTORY - 1 }, (_, index) => ({
+        generation: index + 1, loss: 0.5, samples: 16,
+      }))
+    })
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+
+    trainer.maybeTrain(world)
+    const candidate = structuredClone(world.models)
+    Object.entries(candidate).forEach(([id, model]) => {
+      if (!trainedRoles.has(id)) return
+      model.generation += 1
+      model.history.push({ generation: model.generation, loss: 0.25, samples: 16 })
+    })
+    worker.onmessage?.({ data: { models: candidate } } as MessageEvent)
+
+    expect(world.training).toBe(false)
+    expect(world.models).toBe(candidate)
+    expect(Object.values(world.models).every(model => model.history.length <= MAX_TRAINING_HISTORY)).toBe(true)
+    expect(world.events[0].text).toContain('策略模型已更新')
+    trainer.dispose()
+  })
+
+  it('病原体的过量样本不能替代玩家角色配额，提交批次时各角色样本量相等', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    const roles = [...new Set(world.cells.map(strategyId))]
+    const quota = Math.ceil(world.trainingBatchSize / roles.length)
+    world.samples = [
+      ...Array.from({ length: world.trainingBatchSize * 2 }, () => ({ typeId: PATHOGEN.id, inputs: [], actions: [], reward: 1 })),
+      ...Array.from({ length: quota - 1 }, () => ({ typeId: 'cell', inputs: [], actions: [], reward: 1 })),
+    ]
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+    trainer.maybeTrain(world)
+    expect(world.training).toBe(false)
+
+    world.samples.push({ typeId: 'cell', inputs: [], actions: [], reward: 1 })
+    trainer.maybeTrain(world)
+    const submitted = (worker.postMessage.mock.calls[0][0] as { samples: Sample[] }).samples
+    expect(submitted.filter(sample => sample.typeId === PATHOGEN.id)).toHaveLength(quota)
+    expect(submitted.filter(sample => sample.typeId === 'cell')).toHaveLength(quota)
+    expect(world.samples).toHaveLength(world.trainingBatchSize * 2 - quota)
+    trainer.dispose()
   })
 
   it('销毁时回滚样本并忽略迟到的训练结果', () => {
@@ -82,7 +138,7 @@ describe('后台训练协调', () => {
     worker.onmessage?.({ data: { models: {} } } as MessageEvent)
 
     expect(world.training).toBe(false)
-    expect(world.samples).toBe(samples)
+    expect(world.samples).toEqual(samples)
     expect(world.models).toBe(originalModels)
     expect(worker.terminate).toHaveBeenCalledOnce()
   })
@@ -96,7 +152,7 @@ describe('后台训练协调', () => {
     expect(world.training).toBe(false)
     expect(worker.postMessage).not.toHaveBeenCalled()
 
-    world.samples = Array.from({ length: 1024 }, () => ({ typeId: 'cell', inputs: [], actions: [], reward: 1 }))
+    fillBatch(world, 1024)
     trainer.maybeTrain(world)
     const cell = world.cells[0]
     cell.vx = 10
@@ -111,18 +167,45 @@ describe('后台训练协调', () => {
     trainer.dispose()
   })
 
-  it('训练中的新奖励进入后续缓冲，不修改已提交的批次样本', () => {
+  it('训练期间的模拟奖励不进入已提交批次或后续样本缓冲', () => {
     const world = createWorld([createDefinition('cell')], 'easy')
-    const batch = fillBatch(world)
+    fillBatch(world)
     const worker = makeWorker()
     const trainer = new Trainer(() => worker, vi.fn())
     trainer.maybeTrain(world)
     const decisionCell = world.cells.find(cell => cell.typeId === 'cell')!
+    const batch = (worker.postMessage.mock.calls[0][0] as { samples: Sample[] }).samples
     const submittedReward = batch[0].reward
     reward(world, decisionCell, 0.8)
     expect(batch[0].reward).toBe(submittedReward)
-    expect(decisionCell.deferredReward).toBe(0.8)
+    expect(decisionCell.deferredReward).toBe(0)
     expect(world.samples).toEqual([])
+    trainer.dispose()
+  })
+
+  it('关闭训练时不采样或更新权重，且会取消在途批次并恢复样本', () => {
+    const world = createWorld([createDefinition('cell')], 'easy')
+    const worker = makeWorker()
+    const trainer = new Trainer(() => worker, vi.fn())
+    const originalModels = structuredClone(world.models)
+    fillBatch(world)
+    const submittedCount = world.samples.length
+    trainer.maybeTrain(world)
+    world.trainingBatchSize = 0
+    trainer.cancel(world)
+    expect(world.training).toBe(false)
+    expect(world.samples).toHaveLength(submittedCount)
+    expect(world.models).toEqual(originalModels)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+
+    trainer.maybeTrain(world)
+    expect(worker.postMessage).toHaveBeenCalledOnce()
+    const observer = world.cells.find(cell => cell.typeId === 'cell')!
+    reward(world, observer, -0.5)
+    expect(observer.deferredReward).toBe(0)
+    stepWorld(world)
+    expect(world.samples).toHaveLength(submittedCount)
+    expect(world.models).toEqual(originalModels)
     trainer.dispose()
   })
 })

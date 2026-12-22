@@ -1,10 +1,10 @@
 export type Difficulty = 'easy' | 'normal' | 'hard'
-export type Immunity = 'susceptible' | 'resistant' | 'killer'
+export type Immunity = 'susceptible' | 'resistant'
 export const INFECTED = 'infected'
-export const CELL_STYLES = ['orbit', 'petal', 'lattice', 'crystal', 'spore', 'star'] as const
+export const CELL_STYLES = ['orbit', 'petal', 'lattice', 'crystal', 'spore', 'star', 'pentagon', 'hexagon', 'heptagon', 'octagon', 'pathogen'] as const
 export type CellStyle = typeof CELL_STYLES[number]
 export const TRAINING_BATCH_SIZES = [256, 512, 1024] as const
-export type TrainingBatchSize = typeof TRAINING_BATCH_SIZES[number]
+export type TrainingBatchSize = 0 | typeof TRAINING_BATCH_SIZES[number]
 
 export interface CellDefinition {
   id: string
@@ -21,16 +21,40 @@ export interface CellDefinition {
   nutrientCapacity: number
   nutrientRate: number
   productionRate: number
-  transferRate: number
   splitCost: number
   cooldown: number
+  killCost: number
+  antibodyCost: number
+  antibodyLifespan: number
   canProduce: boolean
-  canTransfer: boolean
+  canKill: boolean
+  canAntibody: boolean
+  canCarry: boolean
   canSplit: boolean
-  canDifferentiate: boolean
-  differentiationTargets: string[]
   immunity: Immunity
   hiddenLayers: number[]
+}
+
+export interface Nutrient {
+  id: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  carriedBy: number | null
+  sourceSample?: Sample | null
+}
+
+export interface Antibody {
+  id: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  sourceCellId: number
+  sourceSample: Sample | null
 }
 
 export interface DenseLayer {
@@ -61,11 +85,6 @@ export interface Sample {
   reward: number
 }
 
-export interface LineageCredit {
-  sample: Sample
-  rewardAtDifferentiation: number
-}
-
 export interface Cell {
   id: number
   typeId: string
@@ -79,6 +98,7 @@ export interface Cell {
   infected: boolean
   infectedTime: number
   cooldown: number
+  abilityCooldown: number
   decisionTime: number
   inputs: number[]
   outputs: number[]
@@ -86,7 +106,8 @@ export interface Cell {
   pending: Sample | null
   deferredReward: number
   lifetimeReward: number
-  lineageCredits: LineageCredit[]
+  carriedNutrient: boolean
+  antibodyBound: number
 }
 
 export interface World {
@@ -97,11 +118,15 @@ export interface World {
   trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
   cells: Cell[]
+  nutrients: Nutrient[]
+  antibodies: Antibody[]
   safeZone: { x: number; y: number; radius: number }
   time: number
   round: number
   roundTime: number
   nextId: number
+  nextNutrientId: number
+  nextAntibodyId: number
   samples: Sample[]
   training: boolean
   stats: { born: number; infected: number; killed: number; deaths: number; reward: number }
