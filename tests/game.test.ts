@@ -21,10 +21,10 @@ describe('细胞设计与策略网络', () => {
     expect(definitions.map(item => item.style)).toEqual(['pentagon', 'hexagon', 'heptagon', 'octagon'])
     expect(PATHOGEN.style).toBe('pathogen')
   })
-  it('运动只有两个输出，能力输出按配置追加', () => {
+  it('运动方向之后按配置追加能力，末位为双方通用冲刺', () => {
     const definition = createDefinition('test'); definition.visionDirections = 12
     expect(networkShape(definition)[0]).toBe(inputNames(definition).length); expect(outputNames(definition).slice(0, 2)).toEqual(['横向移动', '纵向移动'])
-    expect(outputNames(definition)).toContain('分裂'); expect(outputNames(PATHOGEN)).toEqual(['横向移动', '纵向移动', '感染'])
+    expect(outputNames(definition)).toContain('分裂'); expect(outputNames(PATHOGEN)).toEqual(['横向移动', '纵向移动', '感染', '冲刺'])
   })
   it('网络推理输出有限且策略损失有限', () => {
     const definition = createDefinition('test'); const model = createNetwork(definition, random); const output = forward(model, Array(networkShape(definition)[0]).fill(0.2))[model.layers.length]
@@ -125,10 +125,13 @@ describe('养料、运动与生命周期', () => {
 })
 
 describe('杀伤、抗体与感知', () => {
-  it('免疫T只清理近处威胁并消耗养料', () => {
+  it('免疫T攻击近处威胁并消耗养料', () => {
     const killer = { ...defaultDefinitions()[1], canSplit: false }; const world = createWorld([killer], 'easy', undefined, random); const source = spawnCell(world, killer, 300, 300, random)
     source.vx = 20; source.nutrient = 50; source.actions = [0, 0, 1]; source.pending = makeSample(source, [0], [0, 0, 1]); const pathogen = spawnCell(world, PATHOGEN, 320, 300, random); world.cells = [source, pathogen]
-    performAbilities(world, source, killer, random); expect(pathogen.life).toBe(0); expect(source.nutrient).toBe(44)
+    performAbilities(world, source, killer, random)
+    expect(pathogen.life).toBeGreaterThan(0)
+    expect(pathogen.life).toBeLessThan(PATHOGEN.lifespan)
+    expect(source.nutrient).toBe(50 - killer.killCost)
   })
   it('免疫B释放抗体，命中病原体后限制其行动并奖励来源样本', () => {
     const antibody = { ...defaultDefinitions()[2], canSplit: false }; const world = createWorld([antibody], 'easy', undefined, random); const source = spawnCell(world, antibody, 300, 300, random)
@@ -150,8 +153,8 @@ describe('存档和绘制', () => {
     const world = createWorld(defaultDefinitions(), 'normal', undefined, random)
     world.round = 17; world.roundTime = 23.5; world.time = 240.25
     world.stats = { born: 81, infected: 12, killed: 9, deaths: 44, reward: -3.25 }
-    world.samples = [{ typeId: 'producer', inputs: Array(world.models.producer.shape[0]).fill(0.2), actions: [1, 0, 1, 0], actionRewards: [0.2, 0, -0.1, 0], reward: 0.4 }]
-    world.trainingSamples = [{ typeId: 'immune-t', inputs: Array(world.models['immune-t'].shape[0]).fill(0.1), actions: [0, 1, 0, 0], reward: -0.3 }]
+    world.samples = [{ typeId: 'producer', inputs: Array(world.models.producer.shape[0]).fill(0.2), actions: [1, 0, 1, 0, 1], actionRewards: [0.2, 0, -0.1, 0, 0.6], reward: 0.4 }]
+    world.trainingSamples = [{ typeId: 'immune-t', inputs: Array(world.models['immune-t'].shape[0]).fill(0.1), actions: [0, 1, 0, 0, 0], reward: -0.3 }]
     world.models.producer.generation = 31
     world.models.producer.history = [{ generation: 31, loss: 0.12, before: 0.18, active: 101, samples: 60 }]
     const restored = importExperiment(exportExperiment(world))
@@ -167,8 +170,8 @@ describe('存档和绘制', () => {
     const world = createWorld(defaultDefinitions(), 'easy', undefined, random)
     const files = unzipSync(exportExperiment(world))
     const manifest = JSON.parse(strFromU8(files['experiment.json']))
-    expect(manifest.version).toBe(2)
-    files['experiment.json'] = strToU8(JSON.stringify({ ...manifest, version: 1 }))
+    expect(manifest.version).toBe(3)
+    files['experiment.json'] = strToU8(JSON.stringify({ ...manifest, version: 2 }))
     expect(() => importExperiment(zipSync(files))).toThrow()
     world.samples = [{ typeId: 'producer', inputs: [0], actions: [1], reward: 1 }]
     expect(() => importExperiment(exportExperiment(world))).toThrow(/样本/)

@@ -62,12 +62,40 @@ export function cellSvg(style: CellStyle, color: string): string {
 }
 
 
+export function drawDash(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string, angle: number) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(angle)
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1.6
+  ctx.lineCap = 'round'
+  for (const lane of [-1, 0, 1]) {
+    ctx.globalAlpha = lane === 0 ? 0.7 : 0.4
+    ctx.beginPath()
+    ctx.moveTo(-radius, lane * radius * 0.45)
+    ctx.lineTo(-radius * (lane === 0 ? 3.2 : 2.2), lane * radius * 0.45)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
 export function drawEffect(ctx: CanvasRenderingContext2D, effect: Effect, now: number): void {
   const progress = Math.max(0, (now - effect.time) / LIMITS.effectDuration)
   if (progress >= 1) return
   ctx.save()
   ctx.globalAlpha = 1 - progress
-  if (effect.kind === 'death') {
+  if (effect.kind === 'strike') {
+    const radius = effect.radius * (1.3 + progress)
+    ctx.strokeStyle = '#ff997d'
+    ctx.lineWidth = 2.5 * (1 - progress)
+    for (const x of wrappedOffsets(effect.x, radius, LIMITS.width)) {
+      for (const y of wrappedOffsets(effect.y, radius, LIMITS.height)) {
+        ctx.beginPath()
+        ctx.arc(effect.x + x, effect.y + y, radius, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+    }
+  } else if (effect.kind === 'death') {
     const radius = effect.radius * (1 + 1.6 * (1 - (1 - progress) ** 2))
     for (const x of wrappedOffsets(effect.x, radius * 1.35, LIMITS.width)) {
       for (const y of wrappedOffsets(effect.y, radius * 1.35, LIMITS.height)) {

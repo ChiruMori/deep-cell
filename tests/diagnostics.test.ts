@@ -3,9 +3,21 @@ import { defaultDefinitions, PATHOGEN } from '../src/game/definitions'
 import { createWorld, spawnCell, stepWorld } from '../src/game/world'
 import { kill } from '../src/game/mechanics'
 import { count, reportWindow } from '../src/game/diagnostics'
-import { drawEffect } from '../src/lab/cell-art'
+import { drawDash, drawEffect } from '../src/lab/cell-art'
 
 describe('清除动画与窗口诊断', () => {
+  it('普通命中显示短暂冲击环，冲刺尾迹沿运动方向绘制', () => {
+    const context = new Proxy({ arc: vi.fn(), rotate: vi.fn(), stroke: vi.fn() }, {
+      get: (obj, key) => Reflect.get(obj, key) ?? vi.fn(),
+    })
+    const canvas = context as unknown as CanvasRenderingContext2D
+    drawEffect(canvas, { kind: 'strike', time: 0, x: 2, y: 200, radius: 7 }, 0.2)
+    expect(context.arc.mock.calls.length).toBeGreaterThanOrEqual(2)
+    drawDash(canvas, 200, 100, 7, '#a7b2fb', 1.4)
+    expect(context.rotate).toHaveBeenCalledWith(1.4)
+    expect(context.stroke).toHaveBeenCalled()
+  })
+
   it('只对免疫击杀播放放大淡出，动画跨边界、到期回收且不参与模拟', () => {
     const world = createWorld(defaultDefinitions(), 'hard', undefined, () => 0.5, PATHOGEN, 0)
     const victim = spawnCell(world, PATHOGEN, 1, 300)

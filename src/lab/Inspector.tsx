@@ -16,8 +16,14 @@ export function Inspector({ world, cell }: { world: World | null; cell: Cell | n
     <div className="meter-block"><div><span>剩余寿命</span><strong>{`${Math.max(0, cell.life).toFixed(0)}s`}</strong></div><div className="meter-track"><i style={{ width: `${Math.max(0, cell.life / definition.lifespan * 100)}%`, background: definition.color }} /></div></div>
     <div className="meter-block"><div><span>养料储备</span><strong>{cell.nutrient.toFixed(0)} <small>/ {definition.nutrientCapacity}</small></strong></div><div className="meter-track"><i style={{ width: `${Math.max(0, cell.nutrient / definition.nutrientCapacity * 100)}%`, background: '#c6a76f' }} /></div></div>
     <div className="mini-grid"><Metric label="生命" value={cell.life.toFixed(0)} /><Metric label="养料" value={cell.nutrient.toFixed(0)} /><Metric label="感知" value={`${cell.inputs.length || inputs.length} 路`} /><Metric label="训练代" value={`第 ${model.generation} 代`} /></div>
+    <div className="history-list">
+      <span>冲刺恢复 <b>{cell.dashCooldown.toFixed(1)}s</b></span>
+      {definition.canKill && <span>攻击冷却 <b>{cell.strikeCooldown.toFixed(1)}s</b></span>}
+      {definition.canAntibody && <span>抗体冷却 <b>{cell.abilityCooldown.toFixed(1)}s</b></span>}
+      {definition.canCarry && <span>货舱养料 <b>{cell.cargo.toFixed(1)}</b></span>}
+    </div>
     <div className="section-caption">感知输入 <span>INPUT · {inputs.length}</span></div><div className="signal-list">{inputs.map((name, index) => <div key={name}><span>{name}</span><div><i style={{ width: `${Math.max(3, Math.abs(cell.inputs[index] ?? 0) * 100)}%` }} /></div><b>{(cell.inputs[index] ?? 0).toFixed(2)}</b></div>)}</div>
-    <div className="section-caption">当前输出 <span>OUTPUT · {outputs.length}</span></div><div className="output-pills">{outputs.map((name, index) => <span key={name} className={cell.actions[index] ? 'active-output' : ''}>{name}<b>{cell.actions[index] ? '开' : '待机'}</b></span>)}</div>
+    <div className="section-caption">动作请求 <span>OUTPUT · {outputs.length}</span></div><div className="output-pills">{outputs.map((name, index) => <span key={name} className={cell.actions[index] ? 'active-output' : ''}>{name}<b>{cell.actions[index] ? '开' : '待机'}</b></span>)}</div>
     <div className="section-caption">策略网络 <span>全连接 · {model.shape.join(' — ')}</span></div><NetworkDiagram model={model} inputs={inputs} outputs={outputs} />
     <div className="section-caption">行为损失 <span>最近 {Math.min(MAX_TRAINING_HISTORY, history.length)} 代</span></div><small style={{ display: 'block', color: '#75857c', fontSize: 8, lineHeight: 1.5, margin: '-3px 0 7px' }}>有反馈动作的加权 BCE，按本批训练后预测计算。无信号批次不绘制。结合交付、清除与感染判断效果。</small>
     {latest && <div className="history-list">
@@ -25,7 +31,6 @@ export function Inspector({ world, cell }: { world: World | null; cell: Cell | n
       <span>反馈项 <b>{latest.active ?? '—'}</b></span>
     </div>}
     <LossChart points={history} />
-    {definition.canCarry && <div className="history-list"><span>货舱养料 <b>{cell.cargo.toFixed(1)}</b></span></div>}
     <div className="history-list"><span>感染 <b>{cell.infected ? `${cell.infectedTime.toFixed(0)}s` : '否'}</b></span><span>抗体限制 <b>{cell.antibodyBound > 0 ? `${cell.antibodyBound.toFixed(1)}s` : '否'}</b></span><span>行为冷却 <b>{cell.cooldown.toFixed(1)}s</b></span><span>最近奖励 <b>{cell.pending ? (cell.pending.reward + (cell.pending.actionRewards ?? []).reduce((sum, value) => sum + value, 0)).toFixed(2) : '已收集'}</b></span></div>
   </section>
 }

@@ -50,7 +50,7 @@ export function rewardAction(world: World, cell: Cell, actionIndex: number, amou
   if (!amount) return
   world.stats.reward += amount
   cell.lifetimeReward += amount
-  if (world.trainingBatchSize === 0 || world.training) return
+  if (world.trainingBatchSize === 0) return
   if (cell.pending) rewardSampleAction(cell.pending, actionIndex, amount)
 }
 
@@ -60,13 +60,20 @@ export function makeSample(cell: Cell, inputs: number[], actions: number[]): Sam
   return sample
 }
 export function enqueue(world: World, sample: Sample): void {
-  if (!world.trainingBatchSize || world.training) return
-  const limit = world.trainingBatchSize * 2
+  if (!world.trainingBatchSize || !sample.actionRewards?.some(Boolean)) return
+  // 在途样本预留回滚空间。运行中切换到更小的阈值时，至少允许一批新样本。
+  const limit = Math.max(world.trainingBatchSize, world.trainingBatchSize * 2 - world.trainingSamples.length)
   if (world.samples.length >= limit) {
-    const oldest = world.samples.findIndex(item => item.typeId === sample.typeId)
-    world.samples.splice(Math.max(0, oldest), 1)
+    // 后台更新较慢时从积压最多的角色淘汰旧样本，避免稀有反馈被挤出。
+    const sizes = new Map<string, number>()
+    for (const item of world.samples) sizes.set(item.typeId, (sizes.get(item.typeId) ?? 0) + 1)
+    const largest = Math.max(...sizes.values())
+    const oldest = world.samples.findIndex(item => sizes.get(item.typeId) === largest)
+    const [dropped] = world.samples.splice(oldest, 1)
+    count(world, dropped.typeId, 'dropped')
   }
   world.samples.push(sample)
+  count(world, sample.typeId, 'collected')
 }
 
 export function collect(world: World, cell: Cell): void {
@@ -82,12 +89,14 @@ export function makeCell(world: World, definition: CellDefinition, x: number, y:
   return {
     id: world.nextId++, typeId: definition.id, x: wrapCoordinate(x, LIMITS.width), y: wrapCoordinate(y, LIMITS.height),
     vx: 0, vy: 0, life: lifespan, nutrient: definition.nutrientInitial, age: 0,
-    infected: false, infectedTime: 0, cooldown: definition.id === PATHOGEN.id ? 0 : definition.cooldown, abilityCooldown: 0, decisionTime: 0, inputs: [], outputs: [], actions: [],
+    infected: false, infectedTime: 0, cooldown: definition.id === PATHOGEN.id ? 0 : definition.cooldown,
+    abilityCooldown: 0, strikeCooldown: 0, dashCooldown: 0, decisionTime: 0,
+    inputs: [], outputs: [], actions: [],
     pending: null, deferredReward: 0, lifetimeReward: 0, cargo: 0, antibodyBound: 0,
   }
 }
 
-export function makeAntibody(world: World, source: Cell, sample: Sample | null, target?: Cell): Antibody {
+export function makeAntibody(world: World, source: Cell, sample: Sample | null, target?: Cell, sourceAction = -1): Antibody {
   const delta = target ? displacement(source, target) : { x: source.vx, y: source.vy }
   const definition = definitionOf(world, source)
   const offset = definition.radius + LIMITS.antibodyRadius + 0.01
@@ -105,7 +114,7 @@ export function makeAntibody(world: World, source: Cell, sample: Sample | null, 
     y: wrapCoordinate(source.y + Math.sin(heading) * offset, LIMITS.height),
     vx: Math.cos(heading) * speed, vy: Math.sin(heading) * speed,
     targetId: target?.id, flight: target ? LIMITS.antibodyRange / speed : 0,
-    life: definition.antibodyLifespan, sourceTypeId: source.typeId, sourceCellId: source.id, sourceSample: sample }
+    life: definition.antibodyLifespan, sourceTypeId: source.typeId, sourceCellId: source.id, sourceSample: sample, sourceAction }
 }
 
 export function isEnemy(cell: Cell): boolean {

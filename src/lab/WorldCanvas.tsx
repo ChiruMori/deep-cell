@@ -2,7 +2,7 @@
 import { LIMITS, PATHOGEN } from '../game/definitions'
 import { distance } from '../game/mechanics'
 import type { Cell, World } from '../game/types'
-import { drawAntibody, drawCell, drawCargo, drawEffect, wrappedOffsets } from './cell-art'
+import { drawAntibody, drawCell, drawCargo, drawDash, drawEffect, wrappedOffsets } from './cell-art'
 
 interface Props { world: World | null; revision: number; selected: number | null; onSelect: (cell: Cell) => void }
 
@@ -21,8 +21,13 @@ export function WorldCanvas({ world, revision, selected, onSelect }: Props) {
     for (const antibody of world.antibodies) drawAntibody(context, antibody.x, antibody.y, LIMITS.antibodyRadius)
     for (const cell of world.cells) {
       const definition = cell.infected ? world.infectedDefinition : cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === cell.typeId); if (!definition) continue
-      const angle = Math.atan2(cell.vy, cell.vx); const horizontalCopies = wrappedOffsets(cell.x, definition.radius, LIMITS.width); const verticalCopies = wrappedOffsets(cell.y, definition.radius, LIMITS.height)
+      const angle = Math.atan2(cell.vy, cell.vx)
+      const dashing = cell.dashTrial?.used
+      const extent = definition.radius * (dashing ? 3.2 : 1)
+      const horizontalCopies = wrappedOffsets(cell.x, extent, LIMITS.width)
+      const verticalCopies = wrappedOffsets(cell.y, extent, LIMITS.height)
       for (const offsetX of horizontalCopies) for (const offsetY of verticalCopies) {
+        if (dashing) drawDash(context, cell.x + offsetX, cell.y + offsetY, definition.radius, definition.color, angle)
         drawCell(context, cell.x + offsetX, cell.y + offsetY, definition.radius, definition.color, definition.style, angle, cell.id === selected, cell.antibodyBound > 0)
         if (cell.cargo > 0) drawCargo(context, cell.x + offsetX, cell.y + offsetY, 2 + cell.cargo / LIMITS.cargoCapacity * 2)
       }

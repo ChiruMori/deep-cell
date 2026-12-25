@@ -38,6 +38,7 @@ export interface CellDefinition {
 type Point = { x: number; y: number }
 export type Effect = Point & { time: number } & (
   | { kind: 'death'; color: string; radius: number; style: CellStyle; angle: number }
+  | { kind: 'strike'; radius: number }
   | { kind: 'supply'; dx: number; dy: number }
 )
 
@@ -53,6 +54,7 @@ export interface Antibody {
   sourceTypeId: string
   sourceCellId: number
   sourceSample: Sample | null
+  sourceAction: number
 }
 
 export interface DenseLayer {
@@ -99,6 +101,17 @@ export interface Cell {
   infectedTime: number
   cooldown: number
   abilityCooldown: number
+  strikeCooldown: number
+  dashCooldown: number
+  dashTrial?: {
+    targetId: number
+    targetRole: string
+    fleeing: boolean
+    used: boolean
+    dx: number
+    dy: number
+    cost: number
+  }
   decisionTime: number
   inputs: number[]
   outputs: number[]
@@ -135,7 +148,7 @@ export interface World {
 }
 
 export interface Experiment {
-  version: 2
+  version: 3
   definitions: CellDefinition[]
   pathogenDefinition: CellDefinition
   infectedDefinition: CellDefinition

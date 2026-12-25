@@ -115,6 +115,7 @@ describe('资源循环与能力反馈', () => {
     const { world, cell } = setup()
     cell.life = 0.01
     cell.pending = makeSample(cell, [0], [0, 0, 1])
+    rewardAction(world, cell, 2, 1)
     world.cells = [cell]
     stepWorld(world, random)
     expect(world.stats.deaths).toBeGreaterThan(0)
@@ -221,8 +222,9 @@ describe('资源循环与能力反馈', () => {
     const { world, cell } = setup()
     const target = spawnCell(world, PATHOGEN, 350, 300, random)
     world.cells.push(target)
-    act(world, cell, 0, 1)
+    act(world, cell, 0, 1, 1)
     const sample = cell.pending!
+    sample.actionRewards![4] = 0.5
     collect(world, cell)
     expect(world.samples).not.toContain(sample)
     world.antibodies[0].life = 0.01
@@ -230,7 +232,8 @@ describe('资源循环与能力反馈', () => {
     resolveAntibodies(world)
     resolveAntibodies(world)
     expect(world.samples).toEqual([sample])
-    expect(sample.actionRewards![3]).toBeLessThan(0)
+    expect(sample.actionRewards![3]).toBeLessThan(-0.4)
+    expect(sample.actionRewards![4]).toBe(0.5)
     expect(sample.actionRewards![2]).toBe(0)
   })
 })
@@ -313,11 +316,11 @@ describe('角色导航和运动样本', () => {
     source.pending = makeSample(source, [0], [0, 0, 1])
     performAbilities(world, source, bCell, random)
     expect(world.antibodies).toHaveLength(1)
-    expect(source.nutrient).toBe(75)
+    expect(source.nutrient).toBe(80 - bCell.antibodyCost)
     expect(source.abilityCooldown).toBe(LIMITS.antibodyCooldown)
     performAbilities(world, source, bCell, random)
     expect(world.antibodies).toHaveLength(1)
-    expect(source.nutrient).toBe(75)
+    expect(source.nutrient).toBe(80 - bCell.antibodyCost)
   })
 
   it('免疫T成功清除病原体时奖励对应清理动作', () => {
@@ -329,6 +332,7 @@ describe('角色导航和运动样本', () => {
     source.nutrient = 50
     source.actions = [0, 0, 1]
     source.pending = makeSample(source, [0], [0, 0, 1])
+    pathogen.life = 1
     world.cells = [source, pathogen]
     performAbilities(world, source, tCell, random)
     expect(pathogen.life).toBe(0)
@@ -344,6 +348,7 @@ describe('免疫协作与主动感染', () => {
     const t = spawnCell(world, world.definitions[1], 275, 300, random)
     const host = spawnCell(world, world.definitions[0], 350, 300, random)
     host.infected = true
+    host.life = world.infectedDefinition.lifespan
     world.cells.push(t, host)
     act(world, t, 0, 1)
     expect(world.stats.killed).toBe(0)
@@ -352,6 +357,11 @@ describe('免疫协作与主动感染', () => {
     for (let i = 0; i < 16; i++) resolveAntibodies(world)
     expect(host.antibodyBound).toBeGreaterThan(0)
     act(world, t, 0, 1)
+    expect(host.life).toBeGreaterThan(0)
+    const partner = spawnCell(world, world.definitions[1], 280, 300, random)
+    world.cells.push(partner)
+    act(world, partner, 0, 1)
+    expect(world.metrics.roles['immune-t'].assists).toBe(1)
     expect(host.life).toBe(0)
     expect(cell.life).toBeGreaterThan(0)
     expect(world.stats.killed).toBe(1)
@@ -391,7 +401,7 @@ describe('免疫协作与主动感染', () => {
     for (const cell of world.cells) {
       const { inputs, options } = observe(world, cell)
       expect(inputs).toHaveLength(world.models[cell.typeId].shape[0])
-      expect(options.length + 2).toBe(world.models[cell.typeId].shape.at(-1))
+      expect(options.length + 3).toBe(world.models[cell.typeId].shape.at(-1))
     }
   })
 
@@ -411,7 +421,7 @@ describe('免疫协作与主动感染', () => {
     expect(world.stats.born).toBe(0)
   })
 
-  it('困难宿主不自动复制，释放需要可见易感者、动作、冷却和养料', () => {
+  it('普通和困难宿主不自动复制，释放需要可见易感者、动作、冷却和养料', () => {
     const { world, cell } = setup()
     world.difficulty = 'hard'
     world.trainingBatchSize = 0
@@ -428,10 +438,10 @@ describe('免疫协作与主动感染', () => {
     cell.antibodyBound = 1
     act(world, cell, 1)
     cell.antibodyBound = 0
-    world.difficulty = 'normal'
+    world.difficulty = 'easy'
     act(world, cell, 1)
     expect(world.cells).toHaveLength(2)
-    world.difficulty = 'hard'
+    world.difficulty = 'normal'
     const before = cell.nutrient
     act(world, cell, 1)
     act(world, cell, 1)

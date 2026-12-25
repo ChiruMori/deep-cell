@@ -12,11 +12,30 @@ describe('实验室交互', () => {
     const world = createWorld(defaultDefinitions(), 'hard')
     const cell = world.cells.find(c => c.typeId === 'transporter')!
     cell.cargo = 25
+    cell.dashCooldown = 2.6
     world.models.transporter.history = [{ generation: 1, samples: 16, before: 0.693, loss: 0.00015, active: 12 }]
     render(<Inspector cell={cell} world={world} />)
     expect(screen.getByText('25.0')).toBeInTheDocument()
+    expect(screen.getByText('2.6s')).toBeInTheDocument()
+    expect(screen.getByText('冲刺', { selector: 'span' })).toBeInTheDocument()
     expect(screen.getByText('0.693 → 0.000150')).toBeInTheDocument()
-    expect(screen.getByLabelText('神经网络权重图').querySelectorAll('title')[5].textContent).toBe('配送养料条件')
+    expect(screen.getByLabelText('神经网络权重图').querySelectorAll('title')[5].textContent).toBe('分裂条件')
+  })
+  it('显示三档补充与宿主规则，训练表注明每类存活、代数和真实批量', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    expect(screen.getByRole('button', { name: /简单.*9 秒/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /普通.*宿主/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /困难.*6 秒/ })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: /运输者/ }))
+    expect(screen.getByLabelText('消耗养料分裂')).toBeChecked()
+    expect(screen.getByText(/冲刺消耗 1 养料/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /开始实验/ }))
+    expect(screen.getByLabelText('画布图例')).toHaveTextContent('受伤')
+    const table = within(screen.getByRole('table', { name: '策略训练明细' }))
+    expect(table.getAllByRole('row')).toHaveLength(7)
+    expect(table.getByRole('columnheader', { name: '上批样本' })).toBeVisible()
+    expect(table.getByRole('row', { name: /宿主/ })).toBeVisible()
   })
   it('创建实验后锁定设计与难度，暂停后保留世界', async () => {
     const user = userEvent.setup(); render(<App />); const name = screen.getByDisplayValue('生产者'); expect(name).toBeEnabled()
@@ -46,7 +65,7 @@ describe('实验室交互', () => {
     world.round = 7
     world.time = 23.4
     world.roundTime = 8.2
-    world.samples = [{ typeId: 'producer', inputs: Array(world.models.producer.shape[0]).fill(0), actions: [1, 0, 0, 0], reward: 0.5 }]
+    world.samples = [{ typeId: 'producer', inputs: Array(world.models.producer.shape[0]).fill(0), actions: [1, 0, 0, 0, 1], actionRewards: [0, 0, 0, 0, 1], reward: 0.5 }]
     render(<App />)
     const input = screen.getByLabelText('选择实验存档')
     await user.upload(input, new File([exportExperiment(world)], 'restore.zip', { type: 'application/zip' }))

@@ -13,7 +13,7 @@ export const networkSchema = z.object({
 })
 
 const manifestSchema = z.object({
-  version: z.literal(2), definitions: z.array(definitionSchema).min(1).max(6), difficulty: z.enum(['easy', 'normal', 'hard']),
+  version: z.literal(3), definitions: z.array(definitionSchema).min(1).max(6), difficulty: z.enum(['easy', 'normal', 'hard']),
   pathogen: pathogenSettingsSchema,
   infectedDefinition: infectedSettingsSchema,
   trainingBatchSize: z.number().refine(isTrainingBatchSize),
@@ -36,7 +36,7 @@ export function modelMatches(model: Network, shape: number[]): boolean {
 export function exportExperiment(world: World): Uint8Array {
   const files: Record<string, Uint8Array> = {
     'experiment.json': strToU8(JSON.stringify({
-      version: 2, definitions: world.definitions, difficulty: world.difficulty,
+      version: 3, definitions: world.definitions, difficulty: world.difficulty,
       pathogen: pathogenSettingsSchema.parse(world.pathogenDefinition), infectedDefinition: infectedSettingsSchema.parse(world.infectedDefinition),
       trainingBatchSize: world.trainingBatchSize,
       progress: {

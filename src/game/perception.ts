@@ -1,6 +1,6 @@
-import { LIMITS, PATHOGEN } from './definitions'
+import { DIFFICULTIES, LIMITS, PATHOGEN } from './definitions'
 import { definitionOf, displacement, distance, isEnemy } from './mechanics'
-import { availableStock, supplyRequest } from './supply'
+import { availableStock, needsRefuel, splitBudget, supplyRequest } from './supply'
 import type { Cell, CellDefinition, World } from './types'
 
 type Direction = { x: number; y: number }
@@ -34,7 +34,7 @@ function supplyPoint(world: World, cell: Cell, d: CellDefinition) {
     if (isEnemy(other)) return false
     const ally = definitionOf(world, other)
     if (ally.canProduce && availableStock(world, other) >= 1) return true
-    return !d.canCarry && ally.canCarry && other.cargo >= 1
+    return (!d.canCarry || needsRefuel(cell, d.nutrientCapacity)) && ally.canCarry && other.cargo >= 1
   })
 }
 
@@ -49,6 +49,10 @@ function objective(world: World, cell: Cell, d: CellDefinition): Cell | undefine
     if (threat) return threat
     if (supply && (cell.nutrient <= d.nutrientCapacity * 0.75 || distance(cell, supply) > 80)) return supply
   }
+  if (d.canCarry && !d.canProduce && needsRefuel(cell, d.nutrientCapacity)) {
+    const source = supplyPoint(world, cell, d)
+    if (source) return source
+  }
   if (d.canCarry) return cell.cargo >= 1 ? supplyRequest(world, cell, false, true)?.cell : supplyPoint(world, cell, d)
   if (d.canProduce) return supplyRequest(world, cell, true, true)?.cell
   if (cell.nutrient <= d.nutrientCapacity * 0.75) return supplyPoint(world, cell, d)
@@ -56,16 +60,26 @@ function objective(world: World, cell: Cell, d: CellDefinition): Cell | undefine
 
 function navigation(world: World, cell: Cell, d: CellDefinition) {
   const enemy = isEnemy(cell)
-  if (enemy || !(d.canKill || d.canAntibody)) {
-    const danger = nearest(world, cell, Math.min(d.vision, enemy ? 60 : 80), other => {
+  const target = objective(world, cell, d)
+  const danger = !enemy && (d.canKill || d.canAntibody) ? undefined
+    : nearest(world, cell, Math.min(d.vision, enemy ? 60 : 80), other => {
       if (!enemy) return isEnemy(other) && other.antibodyBound <= 0
       const ally = definitionOf(world, other)
       return !isEnemy(other) && (ally.canKill || ally.canAntibody)
     })
-    if (danger) return { direction: toward(danger, cell), fleeing: true }
-  }
-  const target = objective(world, cell, d)
-  return { direction: target ? toward(cell, target) : { x: 0, y: 0 }, fleeing: false }
+  // 把任务和危险同时交给网络。优先避险只影响移动提示和反馈。
+  const approach = target ? toward(cell, target) : { x: 0, y: 0 }
+  const escape = danger ? toward(danger, cell) : { x: 0, y: 0 }
+  const signals = [approach.x, approach.y, escape.x, escape.y,
+    ...relativeMotion(cell, d, target), ...relativeMotion(cell, d, danger)]
+  return { signals, direction: danger ? escape : approach, fleeing: Boolean(danger), focus: danger ?? target }
+}
+
+function relativeMotion(cell: Cell, d: CellDefinition, other?: Cell) {
+  if (!other) return [0, 0]
+  const axis = toward(cell, other)
+  const radial = (other.vx - cell.vx) * axis.x + (other.vy - cell.vy) * axis.y
+  return [distance(cell, other) / d.vision, Math.tanh(radial / Math.max(1, d.speedMax))]
 }
 
 export function movementActionRewards(guidance: Direction, actions: number[]): [number, number] {
@@ -75,9 +89,7 @@ export function movementActionRewards(guidance: Direction, actions: number[]): [
 
 export function canSplit(world: World, cell: Cell, d: CellDefinition): boolean {
   // 母子均需保留一段时间的基础代谢与防御费用。限制同类扩张，防止生产者指数增长。
-  const seconds = d.canKill || d.canAntibody ? 25 : 20
-  const reserve = Math.max(Math.min(20, d.nutrientCapacity * 0.2), d.nutrientRate * seconds)
-  if (cell.cooldown > 0 || cell.nutrient < d.splitCost + 2 * reserve || world.cells.length >= LIMITS.population) return false
+  if (cell.cooldown > 0 || cell.nutrient < splitBudget(d) || world.cells.length >= LIMITS.population) return false
   const capacity = LIMITS.initialCells * (d.canProduce ? 1.2 : 1.6)
   return world.cells.filter(c => !c.infected && c.life > 0 && c.typeId === cell.typeId).length < capacity
 }
@@ -85,7 +97,7 @@ export function canSplit(world: World, cell: Cell, d: CellDefinition): boolean {
 // 与 outputNames 相同的顺序。感知和结算共用本次可见、可达的目标，避免不同规则给出冲突标签。
 export function opportunities(world: World, cell: Cell, d: CellDefinition): Opportunity[] {
   if (cell.infected) {
-    const ready = world.difficulty === 'hard' && !cell.cooldown && cell.nutrient > LIMITS.hostSpawnCost
+    const ready = DIFFICULTIES[world.difficulty].hostSpawn && !cell.cooldown && cell.nutrient > LIMITS.hostSpawnCost
       && world.cells.length < LIMITS.population
     return [{ kind: 'spawn', target: ready ? prey(world, cell, d.vision) : undefined }]
   }
@@ -99,7 +111,7 @@ export function opportunities(world: World, cell: Cell, d: CellDefinition): Oppo
   if (d.canKill) {
     const marked = nearest(world, cell, Math.min(d.vision, LIMITS.markedRange), c => isEnemy(c) && c.antibodyBound > 0)
     const target = marked ?? nearest(world, cell, Math.min(d.vision, LIMITS.killRange), isEnemy)
-    result.push({ kind: 'kill', target: cell.nutrient > d.killCost ? target : undefined })
+    result.push({ kind: 'kill', target: cell.strikeCooldown <= 0 && cell.nutrient > d.killCost ? target : undefined })
   }
   if (d.canAntibody) {
     const ready = cell.abilityCooldown <= 0 && cell.nutrient > d.antibodyCost
@@ -131,12 +143,11 @@ function sectors(world: World, cell: Cell, d: CellDefinition) {
 }
 
 export function observe(world: World, cell: Cell, d = definitionOf(world, cell)) {
-  const { direction, fleeing } = navigation(world, cell, d)
+  const { signals, direction, fleeing, focus } = navigation(world, cell, d)
   const options = opportunities(world, cell, d)
-  const vector = [direction.x, direction.y]
   const inputs = [cell.life / d.lifespan, cell.nutrient / d.nutrientCapacity,
     cell.vx / Math.max(1, d.speedMax), cell.vy / Math.max(1, d.speedMax), cell.cargo / LIMITS.cargoCapacity,
-    ...sectors(world, cell, d), ...(fleeing ? [0, 0, ...vector] : [...vector, 0, 0]),
+    ...sectors(world, cell, d), ...signals, cell.dashCooldown / LIMITS.dashCooldown,
     ...options.map(option => option.target ? 1 : -1)]
-  return { inputs, direction, fleeing, options }
+  return { inputs, direction, fleeing, focus, options }
 }

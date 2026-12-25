@@ -27,6 +27,8 @@ function infect(world: World, source: Cell, target: Cell, random: () => number) 
   target.life = world.infectedDefinition.lifespan * (0.9 + random() * 0.2)
   target.nutrient = Math.min(target.nutrient, world.infectedDefinition.nutrientCapacity)
   target.cooldown = LIMITS.hostIncubation
+  target.strikeCooldown = target.abilityCooldown = target.dashCooldown = 0
+  target.dashTrial = undefined
   target.cargo = target.decisionTime = target.vx = target.vy = target.deferredReward = 0
   target.inputs = []
   target.outputs = []
@@ -49,6 +51,25 @@ function spawn(world: World, source: Cell, target: Cell, random: () => number) {
   source.cooldown = LIMITS.hostSpawnInterval
   rewardAction(world, source, 2, 1)
   count(world, strategyId(source), 'spawned')
+}
+
+function strike(world: World, cell: Cell, d: CellDefinition, target: Cell) {
+  const marked = target.antibodyBound > 0
+  const victim = definitionOf(world, target)
+  // 按配置寿命扣除固定比例，避免按剩余寿命衰减导致无法补刀。
+  const damage = victim.lifespan * (marked ? LIMITS.markedDamage : LIMITS.strikeDamage)
+  cell.nutrient -= d.killCost
+  cell.strikeCooldown = LIMITS.strikeCooldown
+  count(world, d.id, 'strikes')
+  if (target.life > damage) {
+    target.life -= damage
+    world.effects.push({ kind: 'strike', time: world.time, x: target.x, y: target.y, radius: victim.radius })
+    return marked ? 0.9 : 0.6
+  }
+  kill(world, target, 'killed')
+  count(world, d.id, 'kills')
+  if (marked) count(world, d.id, 'assists')
+  return marked ? 2 : 1.5
 }
 
 export function performAbilities(world: World, cell: Cell, d: CellDefinition, random: () => number,
@@ -74,18 +95,12 @@ export function performAbilities(world: World, cell: Cell, d: CellDefinition, ra
       case 'split':
         split(world, cell, d, random)
         return rewardAction(world, cell, index, 1)
-      case 'kill': {
-        const assist = option.target.antibodyBound > 0
-        cell.nutrient -= d.killCost
-        kill(world, option.target, 'killed')
-        count(world, d.id, 'kills')
-        if (assist) count(world, d.id, 'assists')
-        return rewardAction(world, cell, index, assist ? 2 : 1.5)
-      }
+      case 'kill':
+        return rewardAction(world, cell, index, strike(world, cell, d, option.target))
       case 'antibody':
         cell.nutrient -= d.antibodyCost
         cell.abilityCooldown = LIMITS.antibodyCooldown
-        world.antibodies.push(makeAntibody(world, cell, cell.pending, option.target))
+        world.antibodies.push(makeAntibody(world, cell, cell.pending, option.target, index))
         count(world, d.id, 'shots')
         return rewardAction(world, cell, index, -0.04)
       case 'infect': return infect(world, cell, option.target, random)
@@ -116,6 +131,7 @@ export function resolveAntibodyContacts(world: World): void {
     const target = world.cells.find(cell => cell.life > 0 && isEnemy(cell) && cell.antibodyBound <= 0
       && distance(cell, antibody) <= definitionOf(world, cell).radius + LIMITS.antibodyRadius)
     if (target) {
+      target.dashTrial = undefined
       target.antibodyBound = LIMITS.antibodyLock
       target.vx = target.vy = 0
       target.decisionTime = 0
@@ -133,8 +149,8 @@ function settleAntibody(world: World, antibody: Antibody, amount: number) {
   count(world, antibody.sourceTypeId, amount > 0 ? 'hits' : 'misses')
   world.stats.reward += amount
   if (source) source.lifetimeReward += amount
-  if (!sample || !world.trainingBatchSize || world.training) return
-  // 释放抗体始终是最后一个输出。只能归因给当时的决策，不能修改当前其他动作。
-  rewardSampleAction(sample, sample.actions.length - 1, amount)
+  if (!sample || !world.trainingBatchSize) return
+  // 按发射时记录的输出下标归因，不能把延迟命中算到同次冲刺上。
+  if (antibody.sourceAction >= 0) rewardSampleAction(sample, antibody.sourceAction, amount)
   if (source?.pending !== sample) enqueue(world, sample)
 }
