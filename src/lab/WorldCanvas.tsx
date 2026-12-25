@@ -2,7 +2,7 @@
 import { LIMITS, PATHOGEN } from '../game/definitions'
 import { distance } from '../game/mechanics'
 import type { Cell, World } from '../game/types'
-import { drawAntibody, drawCell, drawNutrient, wrappedOffsets } from './cell-art'
+import { drawAntibody, drawCell, drawCargo, drawEffect, wrappedOffsets } from './cell-art'
 
 interface Props { world: World | null; revision: number; selected: number | null; onSelect: (cell: Cell) => void }
 
@@ -18,14 +18,17 @@ export function WorldCanvas({ world, revision, selected, onSelect }: Props) {
     if (!world) return
     const zone = context.createRadialGradient(world.safeZone.x, world.safeZone.y, 10, world.safeZone.x, world.safeZone.y, world.safeZone.radius); zone.addColorStop(0, 'rgba(118,198,152,.11)'); zone.addColorStop(1, 'rgba(118,198,152,0)'); context.fillStyle = zone; context.beginPath(); context.arc(world.safeZone.x, world.safeZone.y, world.safeZone.radius, 0, Math.PI * 2); context.fill()
     context.strokeStyle = 'rgba(160,218,169,.23)'; context.setLineDash([5, 9]); context.beginPath(); context.arc(world.safeZone.x, world.safeZone.y, world.safeZone.radius, 0, Math.PI * 2); context.stroke(); context.setLineDash([])
-    for (const nutrient of world.nutrients) if (nutrient.carriedBy === null) drawNutrient(context, nutrient.x, nutrient.y, LIMITS.nutrientRadius)
     for (const antibody of world.antibodies) drawAntibody(context, antibody.x, antibody.y, LIMITS.antibodyRadius)
     for (const cell of world.cells) {
       const definition = cell.infected ? world.infectedDefinition : cell.typeId === PATHOGEN.id ? world.pathogenDefinition : world.definitions.find(d => d.id === cell.typeId); if (!definition) continue
       const angle = Math.atan2(cell.vy, cell.vx); const horizontalCopies = wrappedOffsets(cell.x, definition.radius, LIMITS.width); const verticalCopies = wrappedOffsets(cell.y, definition.radius, LIMITS.height)
-      for (const offsetX of horizontalCopies) for (const offsetY of verticalCopies) drawCell(context, cell.x + offsetX, cell.y + offsetY, definition.radius, definition.color, definition.style, angle, cell.id === selected, cell.antibodyBound > 0)
+      for (const offsetX of horizontalCopies) for (const offsetY of verticalCopies) {
+        drawCell(context, cell.x + offsetX, cell.y + offsetY, definition.radius, definition.color, definition.style, angle, cell.id === selected, cell.antibodyBound > 0)
+        if (cell.cargo > 0) drawCargo(context, cell.x + offsetX, cell.y + offsetY, 2 + cell.cargo / LIMITS.cargoCapacity * 2)
+      }
       if (cell.id === selected) drawSenseRays(context, cell, definition.radius, definition.vision, definition.visionDirections)
     }
+    for (const effect of world.effects) drawEffect(context, effect, world.time)
   }, [world, revision, selected])
 
   function selectAt(event: React.PointerEvent<HTMLCanvasElement>) {

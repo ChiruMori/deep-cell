@@ -1,6 +1,8 @@
 ﻿import { definitionErrors, infectedDefinitionErrors, isTrainingBatchSize, INFECTED_DEFINITION, LIMITS, normalizeInfectedDefinition, PATHOGEN, pathogenDefinitionErrors, strategyId } from './definitions'
 import { guidedActionProbability, createNetwork, forward } from './network'
-import { addEvent, absorbNearestNutrient, clamp, collect, contact, definitionOf, displacement, distance, kill, makeCell, makeNutrient, makeSample, movementActionRewards, movementGuidance, reward, rewardAction, sense, wrapCoordinate } from './mechanics'
+import { addEvent, clamp, collect, definitionOf, displacement, distance, kill, makeCell, makeSample, rewardAction, wrapCoordinate } from './mechanics'
+import { movementActionRewards, observe } from './perception'
+import { count } from './diagnostics'
 import { performAbilities, resolveAntibodies, resolveAntibodyContacts } from './abilities'
 import type { Cell, CellDefinition, Difficulty, Network, World } from './types'
 
@@ -19,8 +21,8 @@ export function createWorld(definitions: CellDefinition[], difficulty: Difficult
   for (const definition of strategyDefinitions) if (!networks[definition.id]) networks[definition.id] = createNetwork(definition, random)
   const world: World = {
     definitions: structuredClone(definitions), pathogenDefinition: structuredClone(pathogenDefinition), infectedDefinition: normalizedInfectedDefinition,
-    difficulty, trainingBatchSize, models: networks, cells: [], nutrients: [], antibodies: [], safeZone: { x: 500, y: 360, radius: 205 },
-    time: 0, round: 1, roundTime: 0, nextId: 1, nextNutrientId: 1, nextAntibodyId: 1,
+    difficulty, trainingBatchSize, models: networks, cells: [], effects: [], metrics: { since: 0, roles: {} }, antibodies: [], safeZone: { x: 500, y: 360, radius: 205 },
+    time: 0, round: 1, roundTime: 0, nextId: 1, nextAntibodyId: 1,
     samples: [], trainingSamples: [], training: false,
     stats: { born: 0, infected: 0, killed: 0, deaths: 0, reward: 0 }, events: [],
   }
@@ -28,13 +30,8 @@ export function createWorld(definitions: CellDefinition[], difficulty: Difficult
   return world
 }
 
-function spawnPathogen(world: World, random: () => number, near?: Cell): boolean {
+function spawnPathogen(world: World, random: () => number): boolean {
   if (world.cells.filter(cell => cell.life > 0).length >= LIMITS.population) return false
-  if (near) {
-    const angle = random() * Math.PI * 2
-    world.cells.push(makeCell(world, world.pathogenDefinition, near.x + Math.cos(angle) * 26, near.y + Math.sin(angle) * 26, random))
-    return true
-  }
   for (let attempt = 0; attempt < 40; attempt++) {
     const point = { x: 12 + random() * (LIMITS.width - 24), y: 12 + random() * (LIMITS.height - 24) }
     if (distance(point, world.safeZone) > world.safeZone.radius + 15 && world.cells.every(cell => distance(point, cell) > 28)) {
@@ -45,7 +42,7 @@ function spawnPathogen(world: World, random: () => number, near?: Cell): boolean
 }
 
 function startRound(world: World, random: () => number): void {
-  world.cells = []; world.nutrients = []; world.antibodies = []; world.roundTime = 0
+  world.cells = []; world.effects = []; world.antibodies = []; world.roundTime = 0
   world.safeZone = { x: 360 + random() * 280, y: 280 + random() * 160, radius: 205 }
   for (const definition of world.definitions) {
     for (let index = 0; index < LIMITS.initialCells; index++) {
@@ -54,22 +51,34 @@ function startRound(world: World, random: () => number): void {
       world.cells.push(makeCell(world, definition, world.safeZone.x + Math.cos(angle) * radius, world.safeZone.y + Math.sin(angle) * radius, random))
     }
   }
-  for (let index = 0; index < LIMITS.initialPathogens; index++) spawnPathogen(world, random)
-  for (let index = 0; index < LIMITS.initialCells * 2; index++) {
-    const angle = random() * Math.PI * 2; const radius = Math.sqrt(random()) * (world.safeZone.radius - 20)
-    world.nutrients.push(makeNutrient(world, world.safeZone.x + Math.cos(angle) * radius, world.safeZone.y + Math.sin(angle) * radius))
+  // 困难模式让部分病菌从靠近易感者的无菌区外缘发起进攻，仍需策略主动感染。
+  const exposed = world.difficulty === 'hard' ? world.cells
+    .filter(c => definitionOf(world, c).immunity === 'susceptible')
+    .sort((a, b) => distance(b, world.safeZone) - distance(a, world.safeZone)).slice(0, 4) : []
+  for (const cell of exposed) {
+    const angle = Math.atan2(cell.y - world.safeZone.y, cell.x - world.safeZone.x)
+    const radius = world.safeZone.radius + 16
+    const x = world.safeZone.x + Math.cos(angle) * radius
+    const y = world.safeZone.y + Math.sin(angle) * radius
+    if (world.cells.some(other => distance({ x, y }, other) < 28)) spawnPathogen(world, random)
+    else world.cells.push(makeCell(world, world.pathogenDefinition, x, y, random))
   }
+  for (let index = exposed.length; index < LIMITS.initialPathogens; index++) spawnPathogen(world, random)
   resolveCollisions(world); addEvent(world, `第 ${world.round} 轮开始 · 无菌区已建立`)
 }
 
 export function resolveCollisions(world: World): void {
   const cells = world.cells.filter(cell => cell.life > 0)
+  const radii = cells.map(cell => definitionOf(world, cell).radius)
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < cells.length; i++) {
-    const first = cells[i]; const firstRadius = definitionOf(world, first).radius
+    const first = cells[i]; const firstRadius = radii[i]
     for (let j = i + 1; j < cells.length; j++) {
-      const second = cells[j]; const secondRadius = definitionOf(world, second).radius
-      const delta = displacement(first, second); let length = Math.hypot(delta.x, delta.y); const minimum = firstRadius + secondRadius
-      if (length >= minimum) continue
+      const second = cells[j]; const secondRadius = radii[j]
+      const delta = displacement(first, second)
+      const minimum = firstRadius + secondRadius
+      const squared = delta.x * delta.x + delta.y * delta.y
+      if (squared >= minimum * minimum) continue
+      let length = Math.sqrt(squared)
       if (length < 1e-6) { const angle = ((first.id * 31 + second.id * 17) % 360) * Math.PI / 180; delta.x = Math.cos(angle); delta.y = Math.sin(angle); length = 1 }
       const nx = delta.x / length, ny = delta.y / length; const firstMass = firstRadius ** 2, secondMass = secondRadius ** 2
       const inverseMassSum = 1 / firstMass + 1 / secondMass; const overlap = minimum - length + 0.01
@@ -81,7 +90,6 @@ export function resolveCollisions(world: World): void {
       if (closingSpeed < 0) { const impulse = -closingSpeed * 0.5 / inverseMassSum; first.vx -= impulse * nx / firstMass; first.vy -= impulse * ny / firstMass; second.vx += impulse * nx / secondMass; second.vy += impulse * ny / secondMass }
     }
   }
-  for (const nutrient of world.nutrients) if (nutrient.carriedBy === null) pushEntity(world, cells, nutrient, LIMITS.nutrientRadius)
   for (const antibody of world.antibodies) pushEntity(world, cells, antibody, LIMITS.antibodyRadius)
 }
 
@@ -100,13 +108,13 @@ function pushEntity(world: World, cells: Cell[], entity: { x: number; y: number 
 
 function decide(world: World, cell: Cell, definition: CellDefinition, random: () => number): void {
   if (!world.training && world.trainingBatchSize > 0) collect(world, cell)
-  cell.inputs = sense(world, cell, definition)
+  const { inputs, direction, fleeing, options } = observe(world, cell, definition)
+  cell.inputs = inputs
   const model = world.models[strategyId(cell)]
   const activations = forward(model, cell.inputs); cell.outputs = activations[activations.length - 1]
-  const guidance = movementGuidance(world, cell)
   const trainingEnabled = world.trainingBatchSize > 0
   cell.actions = cell.outputs.map((probability, index) => {
-    const component = index === 0 ? guidance.x : index === 1 ? guidance.y : 0
+    const component = index === 0 ? direction.x : index === 1 ? direction.y : 0
     return random() < guidedActionProbability(probability, component, trainingEnabled) ? 1 : 0
   })
   const horizontal = cell.actions[0] ? 1 : -1, vertical = cell.actions[1] ? 1 : -1
@@ -117,8 +125,14 @@ function decide(world: World, cell: Cell, definition: CellDefinition, random: ()
   cell.vx = horizontal / length * speed; cell.vy = vertical / length * speed
   cell.decisionTime = LIMITS.decisionInterval
   cell.pending = world.training || world.trainingBatchSize === 0 ? null : makeSample(cell, cell.inputs, cell.actions)
-  movementActionRewards(guidance, cell.actions).forEach((amount, index) => rewardAction(world, cell, index, amount))
-  performAbilities(world, cell, definition, random, (source, sourceRandom) => infectAhead(world, source, sourceRandom))
+  movementActionRewards(direction, cell.actions).forEach((amount, index) => rewardAction(world, cell, index, amount))
+  count(world, definition.id, 'decisions')
+  if (cell.nutrient < definition.nutrientCapacity * 0.25) count(world, definition.id, 'low')
+  if (fleeing) {
+    count(world, definition.id, 'danger')
+    if (cell.vx * direction.x + cell.vy * direction.y > 0) count(world, definition.id, 'away')
+  }
+  performAbilities(world, cell, definition, random, options)
 }
 
 function advanceCell(world: World, cell: Cell, random: () => number): void {
@@ -128,59 +142,32 @@ function advanceCell(world: World, cell: Cell, random: () => number): void {
   cell.abilityCooldown = Math.max(0, cell.abilityCooldown - LIMITS.dt)
   cell.life -= LIMITS.dt
   if (definition.canProduce) {
-    // 生产者先把自身生产速度转成储备，再由“生产养料”动作支出储备。
-    cell.nutrient = clamp(cell.nutrient + definition.productionRate * LIMITS.dt, 0, definition.nutrientCapacity)
+    const generated = Math.min(definition.nutrientCapacity - cell.nutrient, definition.productionRate * LIMITS.dt)
+    cell.nutrient += generated
+    count(world, definition.id, 'produced', generated)
   } else cell.nutrient = clamp(cell.nutrient - definition.nutrientRate * LIMITS.dt, 0, definition.nutrientCapacity)
-  // 微小的生存信号让长期维持资源和躲避威胁具有可学习的因果结果。
-  if (world.trainingBatchSize > 0 && !world.training) reward(world, cell, 0.004)
-  const previousInfectedInterval = Math.floor(cell.infectedTime / LIMITS.hostSpawnInterval)
-  if (cell.infected) {
-    cell.infectedTime += LIMITS.dt
-    if (Math.floor(cell.infectedTime / LIMITS.hostSpawnInterval) > previousInfectedInterval && spawnPathogen(world, random, cell)) reward(world, cell, 0.8)
+  if (cell.nutrient <= 0) return kill(world, cell, 'starved')
+  if (cell.life <= 0) return kill(world, cell, cell.typeId === PATHOGEN.id ? 'expired' : 'old')
+  if (cell.infected) cell.infectedTime += LIMITS.dt
+  if (cell.antibodyBound > 0) {
+    cell.antibodyBound = Math.max(0, cell.antibodyBound - LIMITS.dt)
+    return
   }
-  if (cell.antibodyBound > 0) cell.antibodyBound = Math.max(0, cell.antibodyBound - LIMITS.dt)
-  if (cell.life > 0) {
-    absorbNearestNutrient(world, cell)
-    if (cell.antibodyBound <= 0) {
-      cell.decisionTime -= LIMITS.dt
-      if (cell.decisionTime <= 0) decide(world, cell, definition, random)
-      cell.x = wrapCoordinate(cell.x + cell.vx * LIMITS.dt, LIMITS.width)
-      cell.y = wrapCoordinate(cell.y + cell.vy * LIMITS.dt, LIMITS.height)
-      // 细胞可能是在本帧移动后才接触颗粒，此时立即吸收而不是等待下一帧。
-      absorbNearestNutrient(world, cell)
-    }
-  }
-  if (cell.nutrient <= 0) kill(world, cell, 'starved')
-  else if (cell.life <= 0) kill(world, cell, cell.typeId === PATHOGEN.id ? 'expired' : 'old')
-}
-
-function infectAhead(world: World, source: Cell, random: () => number): boolean {
-  if (source.infected) {
-    if (world.cells.length >= LIMITS.population) return false
-    spawnPathogen(world, random, source)
-    return true
-  }
-  const length = Math.hypot(source.vx, source.vy) || 1; const dx = source.vx / length, dy = source.vy / length
-  const target = world.cells.filter(cell => cell !== source && cell.life > 0 && !cell.infected && cell.typeId !== PATHOGEN.id
-    && definitionOf(world, cell).immunity === 'susceptible' && distance(source, cell) <= world.pathogenDefinition.vision)
-    .map(cell => ({ cell, delta: displacement(source, cell) })).filter(item => (item.delta.x * dx + item.delta.y * dy) / Math.max(1, distance(source, item.cell)) > 0.55)
-    .sort((a, b) => distance(source, a.cell) - distance(source, b.cell))[0]?.cell
-  if (!target) return false
-  target.infected = true; target.infectedTime = 0; target.life = world.infectedDefinition.lifespan * (0.9 + random() * 0.2)
-  target.nutrient = Math.min(target.nutrient, world.infectedDefinition.nutrientCapacity); target.pending = null; target.decisionTime = 0
-  collect(world, source)
-  source.life = 0; world.stats.infected++; addEvent(world, `${definitionOf(world, target).name} 被病菌感染`); return true
+  cell.decisionTime -= LIMITS.dt
+  if (cell.decisionTime < 1e-8) decide(world, cell, definition, random)
+  if (cell.life <= 0) return
+  cell.x = wrapCoordinate(cell.x + cell.vx * LIMITS.dt, LIMITS.width)
+  cell.y = wrapCoordinate(cell.y + cell.vy * LIMITS.dt, LIMITS.height)
 }
 
 export function stepWorld(world: World, random = Math.random): void {
   const previous = Math.floor(world.roundTime / LIMITS.pathogenInterval)
   world.time += LIMITS.dt; world.roundTime += LIMITS.dt
-  resolveAntibodies(world); contact(world, random)
+  world.effects = world.effects.filter(effect => world.time - effect.time < LIMITS.effectDuration)
+  resolveAntibodies(world)
   for (const cell of [...world.cells]) if (cell.life > 0) advanceCell(world, cell, random)
-  contact(world, random)
   // 移动后先结算抗体命中，避免目标把抗体推出接触范围而绕过限制。
   resolveAntibodyContacts(world); resolveCollisions(world)
-  world.nutrients = world.nutrients.filter(item => (item.life -= LIMITS.dt) > 0 && item.carriedBy === null || item.carriedBy !== null)
   world.cells = world.cells.filter(cell => cell.life > 0)
   if (world.difficulty !== 'easy' && Math.floor(world.roundTime / LIMITS.pathogenInterval) > previous) spawnPathogen(world, random)
   if (shouldStartNextRound(world)) { world.round++; startRound(world, random) }
@@ -191,5 +178,6 @@ function shouldStartNextRound(world: World): boolean {
   const alive = world.cells.filter(cell => cell.life > 0)
   const strategyKinds = new Set(alive.map(strategyId))
   const hasOrdinaryCell = alive.some(cell => cell.typeId !== PATHOGEN.id && !cell.infected)
-  return alive.length < 10 || strategyKinds.size <= 3 || !hasOrdinaryCell
+  // 自定义场景可能只有一两类玩家，不能刚开始就因种类数不足而反复重置。
+  return alive.length < 10 || (world.definitions.length >= 4 && strategyKinds.size <= 3) || !hasOrdinaryCell
 }

@@ -1,4 +1,5 @@
-﻿import type { CellStyle } from '../game/types'
+﻿import { LIMITS } from '../game/definitions'
+import type { CellStyle, Effect } from '../game/types'
 
 export function wrappedOffsets(position: number, radius: number, size: number): number[] { return [0, ...(position < radius ? [size] : []), ...(position > size - radius ? [-size] : [])] }
 
@@ -29,7 +30,7 @@ export function drawCell(ctx: CanvasRenderingContext2D, x: number, y: number, ra
   ctx.restore()
 }
 
-export function drawNutrient(ctx: CanvasRenderingContext2D, x: number, y: number, radius = 2): void { ctx.fillStyle = '#e7c77e'; ctx.shadowColor = '#e7c77e'; ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0 }
+export function drawCargo(ctx: CanvasRenderingContext2D, x: number, y: number, radius = 2): void { ctx.fillStyle = '#e7c77e'; ctx.shadowColor = '#e7c77e'; ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0 }
 export function drawAntibody(ctx: CanvasRenderingContext2D, x: number, y: number, radius = 2): void { ctx.fillStyle = '#f7f4e6'; ctx.shadowColor = '#f7f4e6'; ctx.shadowBlur = 6; ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0 }
 
 export function cellSvg(style: CellStyle, color: string): string {
@@ -58,4 +59,40 @@ export function cellSvg(style: CellStyle, color: string): string {
       ? `<polygon points="${polygonPoints(sides)}" fill="${color}"/>`
       : `<circle cx="32" cy="32" r="29" fill="${color}"/>`
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${outer}${patterns[style]}</svg>`
+}
+
+
+export function drawEffect(ctx: CanvasRenderingContext2D, effect: Effect, now: number): void {
+  const progress = Math.max(0, (now - effect.time) / LIMITS.effectDuration)
+  if (progress >= 1) return
+  ctx.save()
+  ctx.globalAlpha = 1 - progress
+  if (effect.kind === 'death') {
+    const radius = effect.radius * (1 + 1.6 * (1 - (1 - progress) ** 2))
+    for (const x of wrappedOffsets(effect.x, radius * 1.35, LIMITS.width)) {
+      for (const y of wrappedOffsets(effect.y, radius * 1.35, LIMITS.height)) {
+        drawCell(ctx, effect.x + x, effect.y + y, radius, effect.color, effect.style, effect.angle)
+        ctx.beginPath()
+        ctx.arc(effect.x + x, effect.y + y, radius * 1.28, 0, Math.PI * 2)
+        ctx.strokeStyle = '#fff4d1'
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+      }
+    }
+  } else {
+    // 环面边界处只绘制最短路径的两段，不横穿整个画布。
+    for (const x of wrappedOffsets(effect.x, Math.abs(effect.dx) + 4, LIMITS.width)) {
+      for (const y of wrappedOffsets(effect.y, Math.abs(effect.dy) + 4, LIMITS.height)) {
+        const fromX = effect.x + x, fromY = effect.y + y
+        ctx.beginPath()
+        ctx.moveTo(fromX, fromY)
+        ctx.lineTo(fromX + effect.dx, fromY + effect.dy)
+        ctx.strokeStyle = '#e7c77e88'
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+        drawCargo(ctx, fromX + progress * effect.dx, fromY + progress * effect.dy, 3)
+      }
+    }
+  }
+  ctx.restore()
 }

@@ -4,9 +4,10 @@ import { CELL_STYLES, INFECTED, TRAINING_BATCH_SIZES, type CellDefinition, type 
 export const LIMITS = {
   types: 6, neurons: 128, population: 240, initialCells: 10,
   initialPathogens: 12, batch: 512, dt: 0.05, tickMs: 50, decisionInterval: 0.5,
-  pathogenInterval: 9, infectionInterval: 7, hostSpawnInterval: 7, width: 1000, height: 720,
-  broadcastRadius: 160, broadcastCount: 3, rewardLimit: 10, nutrientRadius: 4,
-  nutrientLife: 240, antibodyRadius: 2, antibodyLife: 8, antibodyLock: 3, antibodyCooldown: 3,
+  pathogenInterval: 9, hostIncubation: 1.5, hostSpawnInterval: 7, hostSpawnCost: 15, width: 1000, height: 720,
+  cargoCapacity: 40, loadingRange: 65, directRange: 42, deliveryRange: 65, rewardLimit: 10,
+  killRange: 42, markedRange: 100, infectionRange: 50, antibodyRange: 68, antibodySpeed: 110,
+  antibodyRadius: 3, antibodyLock: 5, antibodyCooldown: 2, effectDuration: 0.75,
 } as const
 
 const numberIn = (min: number, max: number) => z.number().finite().min(min).max(max)
@@ -40,41 +41,43 @@ export function createDefinition(id: string = crypto.randomUUID()): CellDefiniti
 
 export const PATHOGEN: CellDefinition = {
   ...createDefinition('pathogen'), name: '病菌', color: '#ff3b30', style: 'pathogen',
-  radius: 7, speedMin: 12, speedMax: 34, vision: 160, hiddenLayers: [12, 8],
+  radius: 7, speedMin: 12, speedMax: 40, vision: 210, hiddenLayers: [12, 8],
   canProduce: false, canKill: false, canAntibody: false, canCarry: false, canSplit: false,
-  lifespan: 120, nutrientInitial: 35, nutrientCapacity: 80, nutrientRate: 3, immunity: 'resistant',
+  lifespan: 120, nutrientInitial: 65, nutrientCapacity: 80, nutrientRate: 2, immunity: 'resistant',
 }
 
 export const INFECTED_DEFINITION: CellDefinition = {
   ...PATHOGEN, id: INFECTED, name: '宿主', color: '#ef788e', style: 'spore',
-  lifespan: 100, speedMin: 6, speedMax: 24, nutrientInitial: 45, nutrientCapacity: 90, nutrientRate: 2.5,
+  lifespan: 100, speedMin: 6, speedMax: 24, nutrientInitial: 45, nutrientCapacity: 90, nutrientRate: 1.2,
 }
 
 export function defaultDefinitions(): CellDefinition[] {
   return [
     { ...createDefinition('producer'), name: '生产者', color: '#71d9bf', style: 'pentagon',
       lifespan: 180, speedMin: 2, speedMax: 12, nutrientInitial: 100, nutrientCapacity: 150,
-      nutrientRate: 0, productionRate: 2, canProduce: true, canSplit: true, visionDirections: 6, hiddenLayers: [8, 6] },
+      nutrientRate: 0, productionRate: 7, vision: 160, canProduce: true, canSplit: true, visionDirections: 6, hiddenLayers: [8, 6] },
     { ...createDefinition('immune-t'), name: '免疫T', color: '#f08d78', style: 'hexagon',
-      speedMin: 8, speedMax: 36, nutrientRate: 1.7, canKill: true, immunity: 'resistant', killCost: 6, canSplit: true },
+      speedMin: 8, speedMax: 36, vision: 170, splitCost: 24, nutrientRate: 1.7, canKill: true, immunity: 'resistant', killCost: 6, canSplit: true },
     { ...createDefinition('immune-b'), name: '免疫B', color: '#a7b2fb', style: 'heptagon',
-      speedMin: 7, speedMax: 30, nutrientRate: 1.4, canAntibody: true, immunity: 'resistant', antibodyCost: 5, canSplit: true },
+      speedMin: 7, speedMax: 32, vision: 170, splitCost: 24, nutrientRate: 1.4, canAntibody: true, immunity: 'resistant', antibodyCost: 5, canSplit: true },
     { ...createDefinition('transporter'), name: '运输者', color: '#f1c36d', style: 'octagon',
-      lifespan: 80, speedMin: 10, speedMax: 42, nutrientInitial: 90, nutrientCapacity: 130,
+      lifespan: 125, vision: 210, speedMin: 10, speedMax: 48, nutrientInitial: 90, nutrientCapacity: 130,
       nutrientRate: 0.5, canCarry: true, canSplit: false, visionDirections: 8 },
   ]
 }
 
 export function inputNames(definition: CellDefinition): string[] {
   return ['剩余生命', '养料比例', '横向速度', '纵向速度', '携带养料',
-    ...Array.from({ length: definition.visionDirections }, (_, i) => `感知 ${i + 1}`)]
+    ...Array.from({ length: definition.visionDirections }, (_, i) => `感知 ${i + 1}`),
+    '目标横向', '目标纵向', '避险横向', '避险纵向',
+    ...outputNames(definition).slice(2).map(name => `${name}条件`)]
 }
 
 export function outputNames(definition: CellDefinition): string[] {
   if (definition.id === PATHOGEN.id) return ['横向移动', '纵向移动', '感染']
   if (definition.id === INFECTED) return ['横向移动', '纵向移动', '释放病菌']
   return ['横向移动', '纵向移动',
-    ...(definition.canProduce ? ['生产养料'] : []), ...(definition.canCarry ? ['运输养料'] : []),
+    ...(definition.canProduce ? ['分配养料'] : []), ...(definition.canCarry ? ['配送养料'] : []),
     ...(definition.canSplit ? ['分裂'] : []), ...(definition.canKill ? ['清理'] : []),
     ...(definition.canAntibody ? ['释放抗体'] : []),
   ]

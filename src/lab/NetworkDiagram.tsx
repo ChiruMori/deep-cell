@@ -14,11 +14,11 @@ export function NetworkDiagram({ model, inputs, outputs }: { model: Network; inp
   const weight = (layer: number, from: number, to: number) => model.layers[layer]?.weights[to]?.[from] ?? 0
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="network-diagram" aria-label="神经网络权重图">
-      {layers.slice(0, -1).flatMap((layer, index) => layer.flatMap((node, i) => layers[index + 1].map((next, j) => {
+      {layers.slice(0, -1).flatMap((layer, index) => layer.flatMap(node => layers[index + 1].map(next => {
         const value = weight(index, node.index, next.index)
-        return <line key={`${index}-${i}-${j}`} x1={node.x} y1={node.y} x2={next.x} y2={next.y} stroke={value >= 0 ? '#90caa0' : '#d68991'} strokeOpacity={0.2 + Math.min(.6, Math.abs(value) * .2)} strokeWidth={0.45 + Math.min(2.3, Math.abs(value) * .6)} />
+        return <line key={`${index}-${node.index}-${next.index}`} x1={node.x} y1={node.y} x2={next.x} y2={next.y} stroke={value >= 0 ? '#90caa0' : '#d68991'} strokeOpacity={0.2 + Math.min(.6, Math.abs(value) * .2)} strokeWidth={0.45 + Math.min(2.3, Math.abs(value) * .6)} />
       })))}
-      {layers.map((layer, index) => layer.map((node, i) => <g key={`${index}-${i}`}><circle cx={node.x} cy={node.y} r="5" fill={index === 0 ? '#e0b674' : index === layers.length - 1 ? '#81bda1' : '#7799a0'} /><title>{index === 0 ? inputs[i] ?? `输入 ${i + 1}` : index === layers.length - 1 ? outputs[i] ?? `输出 ${i + 1}` : `第 ${index} 层节点 ${i + 1}`}</title></g>))}
+      {layers.map((layer, index) => layer.map((node, i) => <g key={`${index}-${i}`}><circle cx={node.x} cy={node.y} r="5" fill={index === 0 ? '#e0b674' : index === layers.length - 1 ? '#81bda1' : '#7799a0'} /><title>{index === 0 ? inputs[node.index] ?? `输入 ${node.index + 1}` : index === layers.length - 1 ? outputs[node.index] ?? `输出 ${node.index + 1}` : `第 ${index} 层节点 ${node.index + 1}`}</title></g>))}
     </svg>
   )
 }

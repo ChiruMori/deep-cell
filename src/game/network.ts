@@ -4,8 +4,7 @@ import type { CellDefinition, DenseLayer, Network, Sample } from './types'
 /** 网络模型保留的最近训练代数，训练、存档校验和检查器必须共用这个上限。 */
 export const MAX_TRAINING_HISTORY = 1000
 export const TRAINING_EXPLORATION_FLOOR = 0.08
-const LEARNING_RATE = 0.012
-const TARGET_SCALE = 0.32
+const LEARNING_RATE = 0.025
 const TRAINING_EPOCHS = 4
 
 export function actionProbability(probability: number, trainingEnabled: boolean): number {
@@ -48,39 +47,42 @@ export function forward(model: Network, inputs: number[]): number[][] {
   return activations
 }
 
-type TrainingTargets = { values: number[][]; active: boolean[][]; activeCount: number }
+type Target = { value: number; weight: number }
+type Example = { sample: Sample; targets: (Target | null)[] }
 
-function outputAdvantages(batch: Sample[], outputCount: number): number[][] {
-  return Array.from({ length: outputCount }, (_, outputIndex) => {
-    const outcomes = batch.map(sample => sample.reward + (sample.actionRewards?.[outputIndex] ?? 0))
-    const baseline = outcomes.reduce((sum, value) => sum + value, 0) / outcomes.length
-    const variance = outcomes.reduce((sum, value) => sum + (value - baseline) ** 2, 0) / outcomes.length
-    if (variance < 1e-9) return outcomes.map(() => 0)
-    const scale = Math.sqrt(variance)
-    return outcomes.map(value => Math.max(-2, Math.min(2, (value - baseline) / scale)))
-  })
+// 正结果复现该动作，负结果改选另一项。没有动作证据时不生成 0.5 伪标签。
+// 总奖励仅用于观察，不能用一次饥饿或存活决定所有能力的开关。
+function buildExamples(batch: Sample[], outputCount: number) {
+  let active = 0
+  let weight = 0
+  const examples = batch.map(sample => {
+    const targets = Array.from({ length: outputCount }, (_, index) => {
+      const feedback = sample.actionRewards?.[index] ?? 0
+      if (!feedback) return null
+      const importance = Math.min(2, Math.abs(feedback))
+      active++
+      weight += importance
+      const action = sample.actions[index]
+      return { value: feedback > 0 ? action : 1 - action, weight: importance }
+    })
+    return { sample, targets }
+  }).filter(example => example.targets.some(Boolean))
+  return { examples, active, weight }
 }
 
-function buildTargets(batch: Sample[], outputCount: number): TrainingTargets {
-  const advantages = outputAdvantages(batch, outputCount)
-  const values = batch.map((sample, sampleIndex) => Array.from({ length: outputCount }, (_, outputIndex) => {
-    const advantage = advantages[outputIndex][sampleIndex]
-    const action = sample.actions[outputIndex] ? 1 : 0
-    return clamp(0.5 + (action ? 1 : -1) * TARGET_SCALE * advantage, 0.05, 0.95)
-  }))
-  const active = batch.map((_, sampleIndex) => Array.from({ length: outputCount }, (_, outputIndex) =>
-    advantages[outputIndex][sampleIndex] !== 0))
-  return { values, active, activeCount: active.flat().filter(Boolean).length }
-}
-
-function gradientForSample(model: Network, sample: Sample, targets: number[], active: boolean[]): DenseLayer[] {
+function gradientForSample(model: Network, { sample, targets }: Example): DenseLayer[] {
   const activations = forward(model, sample.inputs)
   const outputs = activations[activations.length - 1]
-  let delta = outputs.map((probability, index) => active[index] ? probability - targets[index] : 0)
+  let delta = outputs.map((probability, index) => {
+    const target = targets[index]
+    return target ? target.weight * (probability - target.value) : 0
+  })
   const layers: DenseLayer[] = Array(model.layers.length)
   for (let layer = model.layers.length - 1; layer >= 0; layer--) {
     layers[layer] = {
-      weights: delta.map(value => activations[layer].map(input => clampGradient(value * input))),
+      // 与 forward 对缺位输入的补零规则一致，避免短样本让其余权重变成 NaN。
+      weights: delta.map((value, node) => model.layers[layer].weights[node].map((_, input) =>
+        clampGradient(value * (activations[layer][input] ?? 0)))),
       biases: delta.map(clampGradient),
     }
     if (layer > 0) {
@@ -115,16 +117,16 @@ function binaryCrossEntropy(probability: number, target: number): number {
   return -target * Math.log(clipped) - (1 - target) * Math.log(1 - clipped)
 }
 
-function behaviorLoss(model: Network, batch: Sample[], targets: TrainingTargets): number {
-  if (!targets.activeCount) return 0
+function behaviorLoss(model: Network, { examples, weight }: ReturnType<typeof buildExamples>): number | null {
+  if (!weight) return null
   let total = 0
-  batch.forEach((sample, sampleIndex) => {
+  for (const { sample, targets } of examples) {
     const outputs = forward(model, sample.inputs)[model.layers.length]
-    outputs.forEach((probability, outputIndex) => {
-      if (targets.active[sampleIndex][outputIndex]) total += binaryCrossEntropy(probability, targets.values[sampleIndex][outputIndex])
+    targets.forEach((target, index) => {
+      if (target) total += target.weight * binaryCrossEntropy(outputs[index], target.value)
     })
-  })
-  return Math.max(0, total / targets.activeCount)
+  }
+  return total / weight
 }
 
 export function trainNetworks(models: Record<string, Network>, samples: Sample[]): Record<string, Network> {
@@ -132,14 +134,16 @@ export function trainNetworks(models: Record<string, Network>, samples: Sample[]
   for (const [id, model] of Object.entries(next)) {
     const batch = samples.filter(sample => sample.typeId === id)
     if (!batch.length) continue
-    const targets = buildTargets(batch, model.shape[model.shape.length - 1])
+    const batchTargets = buildExamples(batch, model.shape[model.shape.length - 1])
+    const before = behaviorLoss(model, batchTargets)
     for (let epoch = 0; epoch < TRAINING_EPOCHS; epoch++) {
-      batch.forEach((sample, sampleIndex) => {
-        applyGradient(model, gradientForSample(model, sample, targets.values[sampleIndex], targets.active[sampleIndex]))
-      })
+      // 交替顺序，减少按时间收集样本时尾部场景对权重的偏置。
+      for (const example of batchTargets.examples) applyGradient(model, gradientForSample(model, example))
+      batchTargets.examples.reverse()
     }
     model.generation++
-    model.history.push({ generation: model.generation, loss: behaviorLoss(model, batch, targets), samples: batch.length })
+    model.history.push({ generation: model.generation, before, active: batchTargets.active,
+      loss: behaviorLoss(model, batchTargets), samples: batch.length })
     model.history = model.history.slice(-MAX_TRAINING_HISTORY)
   }
   return next

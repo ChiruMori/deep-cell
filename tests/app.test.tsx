@@ -1,12 +1,23 @@
 ﻿import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import { Inspector } from '../src/lab/Inspector'
 import App from '../src/App'
 import { defaultDefinitions } from '../src/game/definitions'
 import { exportExperiment } from '../src/game/archive'
 import { createWorld } from '../src/game/world'
 
 describe('实验室交互', () => {
+  it('检查器显示实际输出反馈、货舱和取样后的输入节点', () => {
+    const world = createWorld(defaultDefinitions(), 'hard')
+    const cell = world.cells.find(c => c.typeId === 'transporter')!
+    cell.cargo = 25
+    world.models.transporter.history = [{ generation: 1, samples: 16, before: 0.693, loss: 0.00015, active: 12 }]
+    render(<Inspector cell={cell} world={world} />)
+    expect(screen.getByText('25.0')).toBeInTheDocument()
+    expect(screen.getByText('0.693 → 0.000150')).toBeInTheDocument()
+    expect(screen.getByLabelText('神经网络权重图').querySelectorAll('title')[5].textContent).toBe('配送养料条件')
+  })
   it('创建实验后锁定设计与难度，暂停后保留世界', async () => {
     const user = userEvent.setup(); render(<App />); const name = screen.getByDisplayValue('生产者'); expect(name).toBeEnabled()
     await user.click(screen.getByRole('button', { name: /开始实验/ })); expect(name).toBeDisabled(); expect(screen.getByRole('button', { name: /简单/ })).toBeDisabled()
@@ -35,7 +46,7 @@ describe('实验室交互', () => {
     world.round = 7
     world.time = 23.4
     world.roundTime = 8.2
-    world.samples = [{ typeId: 'producer', inputs: [0], actions: [1, 0, 0, 0], reward: 0.5 }]
+    world.samples = [{ typeId: 'producer', inputs: Array(world.models.producer.shape[0]).fill(0), actions: [1, 0, 0, 0], reward: 0.5 }]
     render(<App />)
     const input = screen.getByLabelText('选择实验存档')
     await user.upload(input, new File([exportExperiment(world)], 'restore.zip', { type: 'application/zip' }))

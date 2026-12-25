@@ -1,6 +1,5 @@
 import { addEvent } from './mechanics'
 import { modelMatches, networkSchema } from './archive'
-import { strategyId } from './definitions'
 import type { Network, World } from './types'
 
 export type TrainingWorker = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror'>
@@ -18,15 +17,13 @@ export class Trainer {
 
   maybeTrain(world: World): void {
     if (this.disposed || world.trainingBatchSize === 0 || world.training || world.time < this.retryAt) return
-    const roles = new Set(world.cells.filter(cell => cell.life > 0).map(strategyId))
-    world.samples.forEach(sample => { if (world.models[sample.typeId]) roles.add(sample.typeId) })
-    if (!roles.size) return
-    const quota = Math.max(16, Math.ceil(world.trainingBatchSize / roles.size))
-    const availableByRole = new Map([...roles].map(role => [role, world.samples.filter(sample => sample.typeId === role)]))
-    if ([...availableByRole.values()].some(available => available.length < quota)) return
-    const selected = [...roles].flatMap(role => {
-      return availableByRole.get(role)!.slice(0, quota)
-    })
+    if (world.samples.length < world.trainingBatchSize) return
+    // 稀有角色独立攒够小批量再参与，不因少量宿主样本阻塞其余模型。
+    const ready = Object.keys(world.models).map(role => world.samples.filter(s => s.typeId === role))
+      .filter(samples => samples.length >= 16)
+    if (!ready.length) return
+    const quota = Math.ceil(world.trainingBatchSize / ready.length)
+    const selected = ready.flatMap(samples => samples.slice(0, quota))
     const selectedSet = new Set(selected)
     world.samples = world.samples.filter(sample => !selectedSet.has(sample))
     world.trainingSamples = selected
@@ -59,6 +56,7 @@ export class Trainer {
       addEvent(world, '训练已关闭，当前批次已取消并保留旧模型')
     }
     world.cells.forEach(cell => { cell.pending = null; cell.deferredReward = 0 })
+    world.antibodies.forEach(antibody => { antibody.sourceSample = null })
     this.notify()
   }
 

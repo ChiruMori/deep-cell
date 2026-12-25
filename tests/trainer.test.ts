@@ -104,25 +104,19 @@ describe('后台训练协调', () => {
     trainer.dispose()
   })
 
-  it('病原体的过量样本不能替代玩家角色配额，提交批次时各角色样本量相等', () => {
+  it('稀有宿主不阻塞已满的批次，单个角色不能占用其他充足角色的配额', () => {
     const world = createWorld([createDefinition('cell')], 'easy')
-    const roles = [...new Set(world.cells.map(strategyId))]
-    const quota = Math.ceil(world.trainingBatchSize / roles.length)
-    world.samples = [
-      ...Array.from({ length: world.trainingBatchSize * 2 }, () => ({ typeId: PATHOGEN.id, inputs: [], actions: [], reward: 1 })),
-      ...Array.from({ length: quota - 1 }, () => ({ typeId: 'cell', inputs: [], actions: [], reward: 1 })),
-    ]
+    const samples = fillBatch(world)
+    const extra = Array.from({ length: 32 }, () => ({ typeId: PATHOGEN.id, inputs: [], actions: [], reward: 1 }))
+    const host = { typeId: INFECTED, inputs: [], actions: [], reward: 1 }
+    world.samples = [...extra, ...samples, host]
     const worker = makeWorker()
     const trainer = new Trainer(() => worker, vi.fn())
     trainer.maybeTrain(world)
-    expect(world.training).toBe(false)
-
-    world.samples.push({ typeId: 'cell', inputs: [], actions: [], reward: 1 })
-    trainer.maybeTrain(world)
-    const submitted = (worker.postMessage.mock.calls[0][0] as { samples: Sample[] }).samples
-    expect(submitted.filter(sample => sample.typeId === PATHOGEN.id)).toHaveLength(quota)
-    expect(submitted.filter(sample => sample.typeId === 'cell')).toHaveLength(quota)
-    expect(world.samples).toHaveLength(world.trainingBatchSize * 2 - quota)
+    expect(world.training).toBe(true)
+    expect(world.trainingSamples.filter(sample => sample.typeId === PATHOGEN.id)).toHaveLength(256)
+    expect(world.trainingSamples.filter(sample => sample.typeId === 'cell')).toHaveLength(256)
+    expect(world.samples).toContain(host)
     trainer.dispose()
   })
 

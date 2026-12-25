@@ -35,16 +35,11 @@ export interface CellDefinition {
   hiddenLayers: number[]
 }
 
-export interface Nutrient {
-  id: number
-  x: number
-  y: number
-  vx: number
-  vy: number
-  life: number
-  carriedBy: number | null
-  sourceSample?: Sample | null
-}
+type Point = { x: number; y: number }
+export type Effect = Point & { time: number } & (
+  | { kind: 'death'; color: string; radius: number; style: CellStyle; angle: number }
+  | { kind: 'supply'; dx: number; dy: number }
+)
 
 export interface Antibody {
   id: number
@@ -53,6 +48,9 @@ export interface Antibody {
   vx: number
   vy: number
   life: number
+  flight: number
+  targetId?: number
+  sourceTypeId: string
   sourceCellId: number
   sourceSample: Sample | null
 }
@@ -64,6 +62,8 @@ export interface DenseLayer {
 
 export interface TrainingPoint {
   generation: number
+  before?: number | null
+  active?: number
   loss: number | null
   samples: number
 }
@@ -106,7 +106,7 @@ export interface Cell {
   pending: Sample | null
   deferredReward: number
   lifetimeReward: number
-  carriedNutrient: boolean
+  cargo: number
   antibodyBound: number
 }
 
@@ -118,14 +118,14 @@ export interface World {
   trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
   cells: Cell[]
-  nutrients: Nutrient[]
+  effects: Effect[]
+  metrics: { since: number; roles: Record<string, Record<string, number>> }
   antibodies: Antibody[]
   safeZone: { x: number; y: number; radius: number }
   time: number
   round: number
   roundTime: number
   nextId: number
-  nextNutrientId: number
   nextAntibodyId: number
   samples: Sample[]
   trainingSamples: Sample[]
@@ -135,7 +135,7 @@ export interface World {
 }
 
 export interface Experiment {
-  version: 1
+  version: 2
   definitions: CellDefinition[]
   pathogenDefinition: CellDefinition
   infectedDefinition: CellDefinition
