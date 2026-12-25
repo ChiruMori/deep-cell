@@ -115,7 +115,8 @@ export function movementActionRewards(guidance: { x: number; y: number }, action
   return [guidance.x, guidance.y].map((component, index) => {
     if (Math.abs(component) < 0.2) return 0
     const actionDirection = actions[index] ? 1 : -1
-    return Math.sign(component) === actionDirection ? 0.12 : -0.12
+    // 方向匹配只是提前塑形，真正的结果由吸收、合作、清除或生存反馈决定。
+    return Math.sign(component) === actionDirection ? 0.04 : -0.04
   }) as [number, number]
 }
 
@@ -203,7 +204,8 @@ export function sense(world: World, cell: Cell, d: CellDefinition): number[] {
 }
 
 export function kill(world: World, cell: Cell, reason: 'starved' | 'old' | 'killed' | 'expired' = 'old'): void {
-  if (cell.life <= 0) return
+  // 生命周期在 advanceCell 中先递减到零，旧的提前返回会跳过死亡惩罚和样本收集。
+  if (cell.life <= 0 && reason === 'killed') return
   if (cell.carriedNutrient) {
     const carriedNutrient = world.nutrients.find(item => item.carriedBy === cell.id)
     world.nutrients.push(makeNutrient(world, cell.x, cell.y, carriedNutrient?.sourceSample ?? null))

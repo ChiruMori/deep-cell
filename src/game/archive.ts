@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { definitionErrors, definitionSchema, INFECTED_DEFINITION, infectedSettingsSchema, isTrainingBatchSize, LIMITS, networkShape, PATHOGEN, pathogenSettingsSchema } from './definitions'
 import { INFECTED } from './types'
 import { createNetwork, MAX_TRAINING_HISTORY } from './network'
-import type { Experiment, Network, TrainingBatchSize, World } from './types'
+import type { Experiment, ExperimentProgress, Network, TrainingBatchSize, World } from './types'
 
 const finite = z.number().finite()
 export const networkSchema = z.object({
@@ -18,6 +18,14 @@ const manifestSchema = z.object({
   pathogen: pathogenSettingsSchema.optional(),
   infectedDefinition: infectedSettingsSchema.optional(),
   trainingBatchSize: z.number().refine(isTrainingBatchSize).optional(),
+  progress: z.object({
+    round: z.number().int().min(1), roundTime: finite.nonnegative(), time: finite.nonnegative(),
+    stats: z.object({ born: finite.nonnegative(), infected: finite.nonnegative(), killed: finite.nonnegative(), deaths: finite.nonnegative(), reward: finite }),
+    samples: z.array(z.object({
+      typeId: z.string().min(1), inputs: z.array(finite).max(128), actions: z.array(z.number().int().min(0).max(1)).max(128),
+      actionRewards: z.array(finite).max(128).optional(), reward: finite,
+    })).max(32_768),
+  }).optional(),
 })
 
 export function modelMatches(model: Network, shape: number[]): boolean {
@@ -32,6 +40,10 @@ export function exportExperiment(world: World): Uint8Array {
       version: 1, definitions: world.definitions, difficulty: world.difficulty,
       pathogen: pathogenSettingsSchema.parse(world.pathogenDefinition), infectedDefinition: infectedSettingsSchema.parse(world.infectedDefinition),
       trainingBatchSize: world.trainingBatchSize,
+      progress: {
+        round: world.round, roundTime: world.roundTime, time: world.time, stats: world.stats,
+        samples: [...world.trainingSamples, ...world.samples],
+      },
     })),
   }
   ;[...world.definitions, world.pathogenDefinition, world.infectedDefinition].forEach((d, index) => {
@@ -41,11 +53,11 @@ export function exportExperiment(world: World): Uint8Array {
 }
 
 export function importExperiment(bytes: Uint8Array): Experiment {
-  if (bytes.byteLength > 5_000_000) throw new Error('存档不能超过 5 MB')
+  if (bytes.byteLength > 32_000_000) throw new Error('存档不能超过 32 MB')
   let total = 0
   const files = unzipSync(bytes, { filter: file => {
     total += file.originalSize
-    if (total > 10_000_000) throw new Error('存档解压后过大')
+    if (total > 80_000_000) throw new Error('存档解压后超过 80 MB')
     return file.name === 'experiment.json' || /^weights\/[0-7]\.json$/.test(file.name)
   } })
   if (!files['experiment.json']) throw new Error('存档缺少实验配置')
@@ -55,6 +67,10 @@ export function importExperiment(bytes: Uint8Array): Experiment {
   const pathogenDefinition = { ...PATHOGEN, ...manifest.pathogen }
   const infectedDefinition = { ...INFECTED_DEFINITION, ...manifest.infectedDefinition }
   const trainingBatchSize = (manifest.trainingBatchSize ?? LIMITS.batch) as TrainingBatchSize
+  const progress: ExperimentProgress = manifest.progress ?? {
+    round: 1, roundTime: 0, time: 0,
+    stats: { born: 0, infected: 0, killed: 0, deaths: 0, reward: 0 }, samples: [],
+  }
   const models: Record<string, Network> = {}
   for (const [index, d] of [...manifest.definitions, pathogenDefinition].entries()) {
     const content = files[`weights/${index}.json`]
@@ -73,5 +89,5 @@ export function importExperiment(bytes: Uint8Array): Experiment {
     const generation = Math.min(...Object.values(models).map(model => model.generation))
     models[INFECTED].generation = generation
   }
-  return { ...manifest, infectedDefinition, pathogenDefinition, trainingBatchSize, models }
+  return { ...manifest, infectedDefinition, pathogenDefinition, trainingBatchSize, models, progress }
 }

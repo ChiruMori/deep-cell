@@ -128,6 +128,7 @@ export interface World {
   nextNutrientId: number
   nextAntibodyId: number
   samples: Sample[]
+  trainingSamples: Sample[]
   training: boolean
   stats: { born: number; infected: number; killed: number; deaths: number; reward: number }
   events: { time: number; text: string }[]
@@ -141,4 +142,13 @@ export interface Experiment {
   difficulty: Difficulty
   trainingBatchSize: TrainingBatchSize
   models: Record<string, Network>
+  progress: ExperimentProgress
+}
+
+export interface ExperimentProgress {
+  round: number
+  roundTime: number
+  time: number
+  stats: World['stats']
+  samples: Sample[]
 }

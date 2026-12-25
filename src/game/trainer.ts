@@ -29,10 +29,15 @@ export class Trainer {
     })
     const selectedSet = new Set(selected)
     world.samples = world.samples.filter(sample => !selectedSet.has(sample))
+    world.trainingSamples = selected
     this.expectedGenerations = new Set(selected.map(sample => sample.typeId))
     world.training = true
     world.cells.forEach(cell => { cell.pending = null })
-    this.rollback = () => { world.training = false; world.samples = [...selected, ...world.samples] }
+    this.rollback = () => {
+      world.training = false
+      world.samples = [...selected, ...world.samples]
+      world.trainingSamples = []
+    }
     try {
       this.worker = this.createWorker()
       this.worker.onmessage = event => this.complete(world, event.data)
@@ -72,6 +77,7 @@ export class Trainer {
     world.models = candidate
     this.expectedGenerations = undefined
     world.training = false
+    world.trainingSamples = []
     world.cells.forEach(cell => { cell.pending = null })
     this.rollback = undefined
     this.release()
@@ -82,6 +88,7 @@ export class Trainer {
   private fail(world: World, reason = '未知原因'): void {
     this.rollback?.()
     this.rollback = undefined
+    world.trainingSamples = []
     this.expectedGenerations = undefined
     this.retryAt = world.time + 15
     this.release()

@@ -50,6 +50,12 @@ function App() {
   }, [running, speed, world])
 
   function start() {
+    if (world) {
+      if (!trainer.current) trainer.current = makeTrainer(() => setRevision(value => value + 1))
+      setRunning(true)
+      setNotice(`实验继续演化 · 从第 ${world.round} 轮、T+ ${world.time.toFixed(1)}s 继续`)
+      return
+    }
     trainer.current?.dispose()
     const next = createWorld(definitions, difficulty, undefined, Math.random, pathogenDefinition, trainingBatchSize, infectedDefinition)
     trainer.current = makeTrainer(() => setRevision(value => value + 1))
@@ -101,6 +107,12 @@ function App() {
       trainer.current?.dispose()
       const next = createWorld(experiment.definitions, experiment.difficulty, experiment.models, Math.random,
         experiment.pathogenDefinition, experiment.trainingBatchSize, experiment.infectedDefinition)
+      next.round = experiment.progress.round
+      next.roundTime = experiment.progress.roundTime
+      next.time = experiment.progress.time
+      next.stats = structuredClone(experiment.progress.stats)
+      next.samples = structuredClone(experiment.progress.samples)
+      next.trainingSamples = []
       setDefinitions(experiment.definitions)
       setPathogenDefinition(experiment.pathogenDefinition)
       setInfectedDefinition(experiment.infectedDefinition)
@@ -111,7 +123,7 @@ function App() {
       setSelectedId(null)
       setRunning(false)
       trainer.current = makeTrainer(() => setRevision(value => value + 1))
-      setNotice('存档已恢复。模型与训练历史保留，实验从新一轮暂停状态开始')
+      setNotice(`存档已恢复至第 ${next.round} 轮，模型、损失历史与待训练样本已保留，场景重新生成并保持暂停`)
     } catch (error) {
       setNotice(error instanceof Error ? `导入失败，当前实验未更改 · ${error.message}` : '导入失败，当前实验未更改')
     } finally {

@@ -151,6 +151,15 @@ describe('养料自动吸收阈值', () => {
 })
 
 describe('资源循环与能力反馈', () => {
+  it('寿命耗尽也会收集当前样本并计入死亡反馈', () => {
+    const { world, cell } = setup()
+    cell.life = 0.01
+    cell.pending = makeSample(cell, [0], [0, 0, 1])
+    world.cells = [cell]
+    stepWorld(world, random)
+    expect(world.stats.deaths).toBeGreaterThan(0)
+    expect(world.samples.some(sample => sample.typeId === cell.typeId)).toBe(true)
+  })
   it('生产者不消耗养料，会按自身生产速度积累储备并支出外部生产成本', () => {
     const producer = defaultDefinitions()[0]
     const world = createWorld([producer], 'easy', undefined, random)
@@ -350,8 +359,8 @@ describe('角色导航和运动样本', () => {
     expect(cell.pending?.actions.slice(0, 2)).toEqual([1, 1])
     expect(cell.vx).toBeGreaterThan(0)
     expect(cell.vy).toBeGreaterThan(0)
-    expect(movementActionRewards({ x: 1, y: -1 }, [1, 0])).toEqual([0.12, 0.12])
-    expect(movementActionRewards({ x: -1, y: 1 }, [1, 0])).toEqual([-0.12, -0.12])
+    expect(movementActionRewards({ x: 1, y: -1 }, [1, 0])).toEqual([0.04, 0.04])
+    expect(movementActionRewards({ x: -1, y: 1 }, [1, 0])).toEqual([-0.04, -0.04])
     expect(movementActionRewards({ x: 0.1, y: 0 }, [1, 1])).toEqual([0, 0])
   })
 

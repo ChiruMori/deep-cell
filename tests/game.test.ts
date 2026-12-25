@@ -1,6 +1,7 @@
 ﻿import { describe, expect, it } from 'vitest'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { createDefinition, defaultDefinitions, definitionErrors, INFECTED_DEFINITION, networkShape, outputNames, PATHOGEN } from '../src/game/definitions'
-import { createNetwork, forward, trainNetworks } from '../src/game/network'
+import { actionProbability, createNetwork, forward, guidedActionProbability, trainNetworks } from '../src/game/network'
 import { createWorld, resolveCollisions, stepWorld, spawnCell } from '../src/game/world'
 import { exportExperiment, importExperiment } from '../src/game/archive'
 import { absorbNearestNutrient, distance, makeNutrient, makeSample, sense, wrapCoordinate } from '../src/game/mechanics'
@@ -24,11 +25,54 @@ describe('细胞设计与策略网络', () => {
     expect(networkShape(definition)[0]).toBe(17); expect(outputNames(definition).slice(0, 2)).toEqual(['横向移动', '纵向移动'])
     expect(outputNames(definition)).toContain('分裂'); expect(outputNames(PATHOGEN)).toEqual(['横向移动', '纵向移动', '感染'])
   })
-  it('网络推理输出有限且训练 loss 非负', () => {
+  it('网络推理输出有限且策略损失有限', () => {
     const definition = createDefinition('test'); const model = createNetwork(definition, random); const output = forward(model, Array(networkShape(definition)[0]).fill(0.2))[model.layers.length]
     expect(output.every(value => value >= 0 && value <= 1)).toBe(true)
     const trained = trainNetworks({ test: model }, [{ typeId: 'test', inputs: Array(networkShape(definition)[0]).fill(0), actions: Array(networkShape(definition)[networkShape(definition).length - 1]).fill(1), reward: 2 }])
+    expect(Number.isFinite(trained.test.history[0].loss)).toBe(true)
     expect(trained.test.history[0].loss).toBeGreaterThanOrEqual(0)
+  })
+  it('正负优势分别提高和降低已执行动作概率，能力反馈不会串到其他输出', () => {
+    const definition = { ...createDefinition('policy'), hiddenLayers: [2] }
+    const model = createNetwork(definition, () => 0.5)
+    const inputs = Array(networkShape(definition)[0]).fill(0)
+    const before = forward(model, inputs).at(-1)!
+    const samples = [
+      { typeId: 'policy', inputs, actions: [1, 0, 0], actionRewards: [1, 0, 0], reward: 0 },
+      { typeId: 'policy', inputs, actions: [0, 0, 0], actionRewards: [-1, 0, 0], reward: 0 },
+    ]
+    const trained = trainNetworks({ policy: model }, samples).policy
+    const after = forward(trained, inputs).at(-1)!
+    const reversed = trainNetworks({ policy: structuredClone(model) }, samples.map(sample => ({
+      ...sample, actionRewards: [(sample.actionRewards?.[0] ?? 0) * -1, 0, 0],
+    }))).policy
+    const afterNegativeAdvantage = forward(reversed, inputs).at(-1)!
+
+    expect(after[0]).toBeGreaterThan(before[0])
+    expect(afterNegativeAdvantage[0]).toBeLessThan(before[0])
+    expect(after[1]).toBe(before[1])
+    expect(after[2]).toBe(before[2])
+  })
+  it('训练时限制极端概率以保留探索，关闭训练时不改变策略概率', () => {
+    expect(actionProbability(0, true)).toBeGreaterThan(0)
+    expect(actionProbability(1, true)).toBeLessThan(1)
+    expect(actionProbability(0, false)).toBe(0)
+    expect(actionProbability(1, false)).toBe(1)
+    expect(actionProbability(0.37, false)).toBe(0.37)
+  })
+  it('训练引导只改变训练期采样，固定批次重复优化会降低 BCE loss', () => {
+    expect(guidedActionProbability(0.5, 1, true)).toBeGreaterThan(0.5)
+    expect(guidedActionProbability(0.5, -1, true)).toBeLessThan(0.5)
+    expect(guidedActionProbability(0.5, 1, false)).toBe(0.5)
+    const definition = { ...createDefinition('convergence'), hiddenLayers: [2] }
+    const inputs = Array(networkShape(definition)[0]).fill(0)
+    const samples = [
+      { typeId: definition.id, inputs, actions: [1, 0, 0], actionRewards: [2, 0, 0], reward: 0 },
+      { typeId: definition.id, inputs, actions: [0, 0, 0], actionRewards: [-2, 0, 0], reward: 0 },
+    ]
+    const first = trainNetworks({ convergence: createNetwork(definition, () => 0.5) }, samples).convergence
+    const second = trainNetworks({ convergence: first }, samples).convergence
+    expect(second.history.at(-1)!.loss).toBeLessThan(first.history.at(-1)!.loss!)
   })
   it('策略损失历史保留最近1000代', () => {
     const definition = createDefinition('history')
@@ -91,7 +135,34 @@ describe('杀伤、抗体与感知', () => {
 })
 
 describe('存档和绘制', () => {
-  it('实验 ZIP 可往返保存四类定义和六种策略模型', () => { const world = createWorld(defaultDefinitions(), 'normal', undefined, random); const restored = importExperiment(exportExperiment(world)); expect(restored.definitions).toHaveLength(4); expect(Object.keys(restored.models)).toHaveLength(6) })
+  it('实验 ZIP 往返保存定义、模型、轮次、统计、待训练样本和 loss 历史', () => {
+    const world = createWorld(defaultDefinitions(), 'normal', undefined, random)
+    world.round = 17; world.roundTime = 23.5; world.time = 240.25
+    world.stats = { born: 81, infected: 12, killed: 9, deaths: 44, reward: -3.25 }
+    world.samples = [{ typeId: 'producer', inputs: [0.2], actions: [1, 0, 1, 0], actionRewards: [0.2, 0, -0.1, 0], reward: 0.4 }]
+    world.trainingSamples = [{ typeId: 'immune-t', inputs: [0.1], actions: [0, 1, 0, 0], reward: -0.3 }]
+    world.models.producer.generation = 31
+    world.models.producer.history = [{ generation: 31, loss: 0.12, samples: 60 }]
+    const restored = importExperiment(exportExperiment(world))
+    expect(restored.definitions).toHaveLength(4)
+    expect(Object.keys(restored.models)).toHaveLength(6)
+    expect(restored.progress).toEqual({
+      round: 17, roundTime: 23.5, time: 240.25, stats: world.stats,
+      samples: [...world.trainingSamples, ...world.samples],
+    })
+    expect(restored.models.producer).toEqual(world.models.producer)
+  })
+  it('旧版实验 ZIP 缺少进度字段时仍可导入并提供初始进度', () => {
+    const files = unzipSync(exportExperiment(createWorld(defaultDefinitions(), 'easy', undefined, random)))
+    const manifest = JSON.parse(strFromU8(files['experiment.json'])) as Record<string, unknown>
+    delete manifest.progress
+    files['experiment.json'] = strToU8(JSON.stringify(manifest))
+    const restored = importExperiment(zipSync(files))
+    expect(restored.progress).toEqual({
+      round: 1, roundTime: 0, time: 0,
+      stats: { born: 0, infected: 0, killed: 0, deaths: 0, reward: 0 }, samples: [],
+    })
+  })
   it('多边形贴图和病原体异形贴图生成对应外轮廓', () => {
     expect(cellSvg('star', '#ffffff')).toContain('<circle cx="32" cy="32" r="29"')
     expect(cellSvg('pentagon', '#ffffff')).toContain('<polygon points=')

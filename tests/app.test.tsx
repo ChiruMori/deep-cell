@@ -1,7 +1,10 @@
-﻿import { render, screen, within } from '@testing-library/react'
+﻿import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../src/App'
+import { defaultDefinitions } from '../src/game/definitions'
+import { exportExperiment } from '../src/game/archive'
+import { createWorld } from '../src/game/world'
 
 describe('实验室交互', () => {
   it('创建实验后锁定设计与难度，暂停后保留世界', async () => {
@@ -25,5 +28,21 @@ describe('实验室交互', () => {
   })
   it('默认加载四类贴图不同的细胞并允许继续创建类型', () => {
     render(<App />); expect(screen.getByText('4 / 6')).toBeInTheDocument(); expect(screen.getByRole('button', { name: /创建细胞类型/ })).toBeInTheDocument(); expect(screen.getByRole('button', { name: /运输者/ })).toBeInTheDocument()
+  })
+  it('导入后继续演化保留原有时间、轮次和样本，不重新创建世界', async () => {
+    const user = userEvent.setup()
+    const world = createWorld(defaultDefinitions(), 'easy', undefined, () => 0.5)
+    world.round = 7
+    world.time = 23.4
+    world.roundTime = 8.2
+    world.samples = [{ typeId: 'producer', inputs: [0], actions: [1, 0, 0, 0], reward: 0.5 }]
+    render(<App />)
+    const input = screen.getByLabelText('选择实验存档')
+    await user.upload(input, new File([exportExperiment(world)], 'restore.zip', { type: 'application/zip' }))
+    expect(screen.getByText(/T\+ 23\.4s/)).toBeInTheDocument()
+    expect(screen.getByText(/1 \/ 512/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /继续演化/ }))
+    await waitFor(() => expect(screen.getByText(/T\+ 23\.[5-9]s/)).toBeInTheDocument(), { timeout: 1000 })
+    expect(screen.getByText(/[1-9][0-9]* \/ 512/)).toBeInTheDocument()
   })
 })

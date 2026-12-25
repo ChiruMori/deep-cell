@@ -1,5 +1,5 @@
 ﻿import { definitionErrors, infectedDefinitionErrors, isTrainingBatchSize, INFECTED_DEFINITION, LIMITS, normalizeInfectedDefinition, PATHOGEN, pathogenDefinitionErrors, strategyId } from './definitions'
-import { createNetwork, forward } from './network'
+import { guidedActionProbability, createNetwork, forward } from './network'
 import { addEvent, absorbNearestNutrient, clamp, collect, contact, definitionOf, displacement, distance, kill, makeCell, makeNutrient, makeSample, movementActionRewards, movementGuidance, reward, rewardAction, sense, wrapCoordinate } from './mechanics'
 import { performAbilities, resolveAntibodies, resolveAntibodyContacts } from './abilities'
 import type { Cell, CellDefinition, Difficulty, Network, World } from './types'
@@ -20,7 +20,8 @@ export function createWorld(definitions: CellDefinition[], difficulty: Difficult
   const world: World = {
     definitions: structuredClone(definitions), pathogenDefinition: structuredClone(pathogenDefinition), infectedDefinition: normalizedInfectedDefinition,
     difficulty, trainingBatchSize, models: networks, cells: [], nutrients: [], antibodies: [], safeZone: { x: 500, y: 360, radius: 205 },
-    time: 0, round: 1, roundTime: 0, nextId: 1, nextNutrientId: 1, nextAntibodyId: 1, samples: [], training: false,
+    time: 0, round: 1, roundTime: 0, nextId: 1, nextNutrientId: 1, nextAntibodyId: 1,
+    samples: [], trainingSamples: [], training: false,
     stats: { born: 0, infected: 0, killed: 0, deaths: 0, reward: 0 }, events: [],
   }
   startRound(world, random)
@@ -102,7 +103,12 @@ function decide(world: World, cell: Cell, definition: CellDefinition, random: ()
   cell.inputs = sense(world, cell, definition)
   const model = world.models[strategyId(cell)]
   const activations = forward(model, cell.inputs); cell.outputs = activations[activations.length - 1]
-  cell.actions = cell.outputs.map(probability => random() < probability ? 1 : 0)
+  const guidance = movementGuidance(world, cell)
+  const trainingEnabled = world.trainingBatchSize > 0
+  cell.actions = cell.outputs.map((probability, index) => {
+    const component = index === 0 ? guidance.x : index === 1 ? guidance.y : 0
+    return random() < guidedActionProbability(probability, component, trainingEnabled) ? 1 : 0
+  })
   const horizontal = cell.actions[0] ? 1 : -1, vertical = cell.actions[1] ? 1 : -1
   const certainty = (Math.abs(cell.outputs[0] - 0.5) + Math.abs(cell.outputs[1] - 0.5)) * 2
   const magnitude = 0.35 + Math.min(1, certainty) * 0.65
@@ -111,7 +117,6 @@ function decide(world: World, cell: Cell, definition: CellDefinition, random: ()
   cell.vx = horizontal / length * speed; cell.vy = vertical / length * speed
   cell.decisionTime = LIMITS.decisionInterval
   cell.pending = world.training || world.trainingBatchSize === 0 ? null : makeSample(cell, cell.inputs, cell.actions)
-  const guidance = movementGuidance(world, cell)
   movementActionRewards(guidance, cell.actions).forEach((amount, index) => rewardAction(world, cell, index, amount))
   performAbilities(world, cell, definition, random, (source, sourceRandom) => infectAhead(world, source, sourceRandom))
 }
@@ -126,6 +131,8 @@ function advanceCell(world: World, cell: Cell, random: () => number): void {
     // 生产者先把自身生产速度转成储备，再由“生产养料”动作支出储备。
     cell.nutrient = clamp(cell.nutrient + definition.productionRate * LIMITS.dt, 0, definition.nutrientCapacity)
   } else cell.nutrient = clamp(cell.nutrient - definition.nutrientRate * LIMITS.dt, 0, definition.nutrientCapacity)
+  // 微小的生存信号让长期维持资源和躲避威胁具有可学习的因果结果。
+  if (world.trainingBatchSize > 0 && !world.training) reward(world, cell, 0.004)
   const previousInfectedInterval = Math.floor(cell.infectedTime / LIMITS.hostSpawnInterval)
   if (cell.infected) {
     cell.infectedTime += LIMITS.dt
@@ -161,6 +168,7 @@ function infectAhead(world: World, source: Cell, random: () => number): boolean 
   if (!target) return false
   target.infected = true; target.infectedTime = 0; target.life = world.infectedDefinition.lifespan * (0.9 + random() * 0.2)
   target.nutrient = Math.min(target.nutrient, world.infectedDefinition.nutrientCapacity); target.pending = null; target.decisionTime = 0
+  collect(world, source)
   source.life = 0; world.stats.infected++; addEvent(world, `${definitionOf(world, target).name} 被病菌感染`); return true
 }
 
