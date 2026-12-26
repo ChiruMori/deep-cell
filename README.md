@@ -2,7 +2,9 @@
 
 一个以零玩家方式观察细胞演化的浏览器实验。玩家配置四类细胞、病菌、宿主和全连接神经网络，启动后由局部感知与逐动作反馈训练驱动细胞行动。
 
-![screenshot](docs/imgs/screenshot.png)
+[在线预览](https://mori.plus/static/deep-cell/)
+
+![主界面截图](/docs/imgs/screenshot.png?raw=true)
 
 ## 当前功能
 
